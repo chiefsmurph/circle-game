@@ -1,4 +1,3 @@
-import { balloonTicks } from '../../../shared/engine/config';
 import { Game } from '../../../shared/engine/game';
 import { Fx } from './fx';
 import { geo } from './input';
@@ -50,7 +49,7 @@ export class Renderer {
    *  drawn live while they swell, then saved once they stop (or when time is up, at the size they reached). */
   sync(g: Game) {
     if (g.placed.length < this.painted) this.clearTerr();
-    const delay = g.mode === 'classic' && !g.over ? balloonTicks(g.maxR) : 0;
+    const delay = g.mode === 'classic' && !g.over ? g.fillTicks : 0;
     while (this.painted < g.placed.length && g.tick - g.placed[this.painted].tick >= delay) this.paintCircle(g.placed[this.painted++]);
   }
   begin(sx = 0, sy = 0) {

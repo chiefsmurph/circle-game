@@ -14,9 +14,10 @@ export const BOT_NAMES = ['COMPUTER', 'manik', 'turnip', 'nashua', 'remla', 'tar
 export const BANNERS = ['Circle Clash Party every day at 6:30 PST', "last week's winners - tie!...dikfuk & ggrff"];
 
 export type SizeName = 'small' | 'medium' | 'large';
-export interface RoomSettings { size: SizeName; round: number }
-export const DEFAULT_ROOM_SETTINGS: RoomSettings = { size: 'medium', round: 20 };
-export const ROUND_CHOICES = [15, 20, 30];
+export type SpeedName = 'slow' | 'medium' | 'fast';
+export interface RoomSettings { size: SizeName; speed: SpeedName; round: number }
+export const DEFAULT_ROOM_SETTINGS: RoomSettings = { size: 'medium', speed: 'medium', round: 15 };
+export const ROUND_CHOICES = [10, 15, 20];
 
 export type Phase = 'lobby' | 'count' | 'play' | 'reveal' | 'matchEnd';
 
@@ -30,9 +31,10 @@ export interface RoomState {
   players: PlayerInfo[];
   max: number;
   canAddBot: boolean;
+  picker: number; // seat that may pick the next game's settings right now (private: the host; main room: the match winner), -1 if nobody
   startsIn?: number; // ms until the next round countdown, if scheduled
 }
-export interface RoundStart { round: number; goAt: number; serverNow: number; roundTicks: number; size: SizeName; n: number; active: number[]; names: string[]; wins: number[] }
+export interface RoundStart { round: number; goAt: number; serverNow: number; roundTicks: number; size: SizeName; speed: SpeedName; n: number; active: number[]; names: string[]; wins: number[] }
 /** [tick, seat, x, y, clientSeq] */
 export type TapEvent = [number, number, number, number, number];
 export interface RoundEnd { round: number; counts: number[]; cells: number; pct: number[]; winners: number[]; winBy: number; winByPerc: number; wins: number[]; totalsPct: number[]; matchOver: boolean; active: number[]; names: string[] }

@@ -66,7 +66,7 @@ export class Client {
 
 /** Independent recount: no engine code. Last circle (in placement order) whose final disc covers a cell centre owns it. */
 export function bruteCount(start: RoundStart, taps: TapEvent[], cellsOut?: { cells: number }): number[] {
-  const { w, h } = ARENAS.tall, gw = w / CELL, gh = h / CELL, G = start.roundTicks, T = balloonTicks(sizeRadius(start.size));
+  const { w, h } = ARENAS.tall, gw = w / CELL, gh = h / CELL, G = start.roundTicks, T = balloonTicks(start.speed);
   const full = sizeRadius(start.size);
   const circles: { x: number; y: number; r: number; o: number }[] = [];
   const last = new Map<number, [number, number]>();

@@ -1,4 +1,3 @@
-import { balloonTicks } from './config';
 import { describe, expect, it } from 'vitest';
 import { createBot, botStep, Difficulty } from './bot';
 import { ARENA_H, ARENA_W, CELL, DT, GROW_SECONDS, MAX_R, ROUND_TICKS, sizeRadius, START_R, TOTAL_CELLS } from './config';
@@ -98,7 +97,7 @@ describe('classic mode (default)', () => {
   const tap = (g: Game, p: number, x: number, y: number) => {
     const inp = idle(g.n); inp[p] = { x, y, hold: true }; const ev = step(g, inp); inp[p] = { x, y, hold: false }; step(g, inp); return ev;
   };
-  const settle = (g: Game) => { for (let i = 0; i < balloonTicks(g.maxR) + 1; i++) step(g, idle(g.n)); };
+  const settle = (g: Game) => { for (let i = 0; i < g.fillTicks + 1; i++) step(g, idle(g.n)); };
   it('is the default; one tap makes a circle that swells to full size by itself, like the original', () => {
     const g = createGame({ players: 2 });
     expect(g.mode).toBe('classic');
@@ -106,7 +105,7 @@ describe('classic mode (default)', () => {
     expect(ev[0]).toMatchObject({ type: 'place', p: 0, x: 600, y: 400, r: sizeRadius('medium') });
     const early = g.counts[0]; let last = g.placed[0].r;
     expect(early).toBeLessThan(disc(sizeRadius('medium')) * 0.1);
-    for (let i = 0; i < balloonTicks(g.maxR) + 1; i++) { step(g, idle(2)); expect(g.placed[0].r).toBeGreaterThanOrEqual(last); last = g.placed[0].r; }
+    for (let i = 0; i < g.fillTicks + 1; i++) { step(g, idle(2)); expect(g.placed[0].r).toBeGreaterThanOrEqual(last); last = g.placed[0].r; }
     expect(g.placed[0].r).toBe(sizeRadius('medium'));
     expect(g.counts[0]).toBeGreaterThan(disc(sizeRadius('medium')) * 0.97);
   });
@@ -182,9 +181,17 @@ describe('grow mode timing', () => {
     expect(g.counts[0]).toBeGreaterThan(0);
     step(g, inp); expect(g.tick).toBe(ROUND_TICKS);
   });
-  it('default round is 20 s; 15 and 30 work', () => {
-    expect(ROUND_TICKS).toBe(1200);
-    for (const sec of [15, 20, 30]) { const g = createGame({ players: 1, mode: 'grow', twist: false, roundTicks: sec * 60 }); for (let i = 0; i < sec * 60 - 1; i++) step(g, idle(1)); expect(g.over).toBe(false); step(g, idle(1)); expect(g.over).toBe(true); }
+  it('speed is its own setting: every size fills in the same time, and fast beats slow', () => {
+    const ticks = (size: 'small' | 'medium' | 'large', speed: 'slow' | 'medium' | 'fast') => {
+      const g = createGame({ players: 1, size, speed }); step(g, [{ x: 900, y: 450, hold: true }]);
+      let n = 1; while (g.placed[0].r < sizeRadius(size) && n < 900) { step(g, [{ x: 0, y: 0, hold: false }]); n++; } return n;
+    };
+    for (const sp of ['slow', 'medium', 'fast'] as const) expect(new Set([ticks('small', sp), ticks('medium', sp), ticks('large', sp)]).size).toBe(1);
+    expect(ticks('large', 'fast')).toBeLessThan(ticks('small', 'medium')); expect(ticks('small', 'medium')).toBeLessThan(ticks('small', 'slow'));
+  });
+  it('default round is 15 s; 10 and 20 work', () => {
+    expect(ROUND_TICKS).toBe(900);
+    for (const sec of [10, 15, 20]) { const g = createGame({ players: 1, mode: 'grow', twist: false, roundTicks: sec * 60 }); for (let i = 0; i < sec * 60 - 1; i++) step(g, idle(1)); expect(g.over).toBe(false); step(g, idle(1)); expect(g.over).toBe(true); }
   });
   it('a held circle reaches full size in about 0.99 s then places itself', () => {
     const g = createGame({ players: 1, mode: 'grow', twist: false });

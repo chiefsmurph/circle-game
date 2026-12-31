@@ -33,7 +33,7 @@ Browser tests (headless, muted, never a visible window): `npm run build && npm r
 
 ## Rules in the online game
 - PLAY = straight into the main room (one room, max 6, a second opens automatically when full). PLAY A FRIEND = straight to a private link `?g=code`.
-- Main room: medium circles, 20 s rounds. A computer plays along with one or two humans and leaves when a third human arrives. While anybody is in there, the title's PLAY button says "N playing now" (`GET online`).
+- Main room: starts at medium circles, medium speed, 15 s rounds. After a match the human who won picks size, speed (its own setting, not tied to size) and time (10/15/20 s) for the next one; it goes back to medium when the room empties. A computer plays along with one or two humans and leaves when a third human arrives. While anybody is in there, the title's PLAY button says "N playing now" (`GET online`).
   Private room: no computer unless the host adds one; the host picks circle size and round time between games.
 - Rounds start by themselves with 2 or more players after 3-2-1-GO. First to 3 round wins (best of 5).
 - Joining mid-round: you watch, then play the next round. Lose the connection: you keep your seat for 20 s.

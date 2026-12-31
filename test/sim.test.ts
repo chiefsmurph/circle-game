@@ -5,7 +5,7 @@ import { createGame, step } from '../shared/engine/game';
 import { mulberry32 } from '../shared/engine/rng';
 import type { RoundStart, TapEvent } from '../shared/protocol';
 
-const rs = (n: number, ticks: number): RoundStart => ({ round: 1, goAt: 0, serverNow: 0, roundTicks: ticks, size: 'medium', n, active: Array.from({ length: n }, (_, i) => i), names: [], wins: [] });
+const rs = (n: number, ticks: number): RoundStart => ({ round: 1, goAt: 0, serverNow: 0, roundTicks: ticks, size: 'medium', speed: 'medium', n, active: Array.from({ length: n }, (_, i) => i), names: [], wins: [] });
 
 function makeLog(n: number, ticks: number, seed: number): TapEvent[] {
   const r = mulberry32(seed), log: TapEvent[] = [], last = Array(n).fill(-9);

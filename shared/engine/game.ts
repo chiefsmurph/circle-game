@@ -1,4 +1,4 @@
-import { ARENAS, balloonEase, balloonTicks, CELL, DT, EMPTY, Mode, Orient, ROUND_TICKS, Size, sizeRadius } from './config';
+import { ARENAS, balloonEase, balloonTicks, CELL, DT, EMPTY, Mode, Orient, ROUND_TICKS, FILL_SECONDS, Size, sizeRadius, Speed } from './config';
 
 export interface PlayerInput { x: number; y: number; hold: boolean }
 export interface Growing { x: number; y: number; r: number }
@@ -9,7 +9,7 @@ export type GameEvent =
   | { type: 'pop'; a: number; b: number; x: number; y: number; ra: number; rb: number }
   | { type: 'end' };
 
-export interface GameOptions { players: number; twist?: boolean; roundTicks?: number; mode?: Mode; size?: Size; orient?: Orient }
+export interface GameOptions { players: number; twist?: boolean; roundTicks?: number; mode?: Mode; size?: Size; speed?: Speed; orient?: Orient }
 
 export interface Game {
   orient: Orient;
@@ -19,6 +19,7 @@ export interface Game {
   maxR: number;
   startR: number;
   growRate: number;
+  fillTicks: number; // classic: ticks a circle takes to swell to full size, whatever its size
   lastTap: ({ x: number; y: number } | null)[];
   twist: boolean; // Clash: only in grow mode
   roundTicks: number;
@@ -37,10 +38,10 @@ export interface Game {
 
 export function createGame(o: GameOptions): Game {
   const mode = o.mode ?? 'classic', maxR = sizeRadius(o.size ?? 'medium');
-  const orient = o.orient ?? 'wide', { w, h } = ARENAS[orient], gw = w / CELL, gh = h / CELL;
+  const speed = o.speed ?? 'medium', orient = o.orient ?? 'wide', { w, h } = ARENAS[orient], gw = w / CELL, gh = h / CELL;
   return {
     orient, w, h, gw, gh, cells: gw * gh,
-    n: o.players, mode, maxR, startR: maxR / 6, growRate: (maxR - maxR / 6) / 0.99, lastTap: Array(o.players).fill(null),
+    n: o.players, mode, maxR, startR: maxR / 6, growRate: (maxR - maxR / 6) / (0.99 * FILL_SECONDS[speed] / FILL_SECONDS.medium), fillTicks: balloonTicks(speed), lastTap: Array(o.players).fill(null),
     twist: mode === 'grow' && !!o.twist, roundTicks: o.roundTicks ?? ROUND_TICKS, tick: 0, over: false,
     grid: new Uint8Array(gw * gh).fill(EMPTY), counts: new Int32Array(o.players),
     growing: Array(o.players).fill(null), prevHold: Array(o.players).fill(false),
@@ -90,7 +91,7 @@ export function step(g: Game, inputs: PlayerInput[]): GameEvent[] {
   g.tick++;
   if (g.mode === 'classic') {
     // balloons already on the board keep swelling
-    const T = balloonTicks(g.maxR);
+    const T = g.fillTicks;
     g.swelling = g.swelling.filter((i) => {
       const c = g.placed[i], a = (g.tick - c.tick) / T;
       c.r = a >= 1 ? c.full! : c.full! * balloonEase(a);

@@ -13,8 +13,8 @@ export const GH = ARENA_H / CELL; // 180
 export const TOTAL_CELLS = GW * GH;
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
-export const ROUND_OPTIONS = [15, 20, 30]; // menu choice; old game was 30 s
-export const ROUND_SECONDS = 20; // default (John 12/30: 30 felt long)
+export const ROUND_OPTIONS = [10, 15, 20]; // menu choice; old game was 30 s (John 12/30: 30 felt long, 12/31: shorter)
+export const ROUND_SECONDS = 15; // default
 export const ROUND_TICKS = ROUND_SECONDS * TICK_RATE;
 // Old active rooms (server.js roomSettings): small 60 / medium 110 / large 180 diameter on a 500 board, clickerSpeed 0
 // = a tap drops a full-size circle at once. Scaled to this arena (900 high): x1.8.
@@ -28,11 +28,14 @@ export type Mode = 'classic' | 'grow';
 export const MAX_R = sizeRadius('medium');
 export const START_R = MAX_R / 6;
 export const GROW_SECONDS = 0.99;
+/** How fast a circle fills, on its own: any size can be slow, medium or fast (John 12/31: small must not always be fast and big always slow). */
+export type Speed = 'slow' | 'medium' | 'fast';
+export const SPEEDS: Speed[] = ['slow', 'medium', 'fast'];
+export const FILL_SECONDS: Record<Speed, number> = { slow: 2.4, medium: 1.2, fast: 0.5 };
 export const GROW_RATE = (MAX_R - START_R) / GROW_SECONDS;
 // Classic circles swell like balloons, as in the original (it animated each new circle over size x 20 ms, eased, ~2.2 s
 // at 110). A bit quicker here because rounds are 20 s, not 30. The area really grows: what you see is what counts.
-export const BALLOON_MS_PER_SIZE = 11; // medium 1.21 s, small 0.66 s, large 1.98 s (John 12/30: a bit faster, quicker opening)
-export const balloonTicks = (maxR: number) => Math.max(1, Math.round(((maxR * 2) / BOARD_SCALE) * BALLOON_MS_PER_SIZE / 1000 * TICK_RATE));
+export const balloonTicks = (s: Speed) => Math.max(1, Math.round(FILL_SECONDS[s] * TICK_RATE));
 /** 0..1 -> share of the final radius: starts at once, then slows gently into full size */
 export const balloonEase = (a: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, a)), 2.5);
 export const MAX_PLAYERS = 8;

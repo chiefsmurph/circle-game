@@ -92,7 +92,7 @@ function startMatch() {
   match = newMatch(players.length); startRound();
 }
 function startRound() {
-  game = createGame({ players: players.length, mode: M.mode, size: M.size, twist: M.mode === 'grow', roundTicks: M.round * TICK_RATE, orient: geo.orient });
+  game = createGame({ players: players.length, mode: M.mode, size: M.size, speed: M.speed, twist: M.mode === 'grow', roundTicks: M.round * TICK_RATE, orient: geo.orient });
   R.clearTerr(); fx.particles.length = 0; fx.rings.length = 0; fx.floaters.length = 0;
   for (const p of players) if (p.bot) p.bot = createBot(p.idx, p.bot.diff, rnd, game.w, game.h);
   shown = Array(players.length).fill(0); lastSec = 99;
@@ -121,11 +121,12 @@ interface Chip { key: keyof Settings; value: string | number; label: string; x: 
 interface Layout { chips: Chip[]; labels: { text: string; x: number; y: number }[]; play: number[]; grow: number[] }
 function layout(): Layout {
   const groups: { key: keyof Settings; label: string; opts: [string | number, string][]; w: number }[] = [
-    { key: 'size', label: 'CIRCLE SIZE', opts: [['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], w: 142 },
+    { key: 'size', label: 'CIRCLE SIZE', opts: [['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], w: kind === 'vs' ? 110 : 142 },
+    { key: 'speed', label: 'SPEED', opts: [['slow', 'SLOW'], ['medium', 'MEDIUM'], ['fast', 'FAST']], w: kind === 'vs' ? 110 : 142 },
     { key: 'round', label: 'ROUND TIME', opts: ROUND_OPTIONS.map((r) => [r, r + 's'] as [number, string]), w: 96 },
   ];
   if (kind === 'vs') {
-    groups.push({ key: 'diff', label: 'COMPUTER', opts: [['easy', 'EASY'], ['medium', 'MEDIUM'], ['hard', 'HARD']], w: 142 });
+    groups.push({ key: 'diff', label: 'COMPUTER', opts: [['easy', 'EASY'], ['medium', 'MEDIUM'], ['hard', 'HARD']], w: 110 });
     groups.push({ key: 'bots', label: 'BOTS', opts: [[1, '1'], [2, '2'], [3, '3']], w: 74 });
   }
   const chips: Chip[] = [], labels: Layout['labels'] = [];
@@ -288,7 +289,7 @@ function draw() {
   }
   if (scene === 'title') drawTitle(); else if (scene === 'lobby') drawLobby();
   else {
-    if (!over) R.hud(game, shown, match.rounds + 1, match.wins, M.mode === 'grow' ? 'GROW MODE + CLASH' : `CLASSIC  ${M.size.toUpperCase()}`, audio.muted);
+    if (!over) R.hud(game, shown, match.rounds + 1, match.wins, M.mode === 'grow' ? 'GROW MODE + CLASH' : `${M.size.toUpperCase()}  ${M.speed.toUpperCase()}`, audio.muted);
     if (scene === 'count') drawCount();
     if (scene === 'timeup') R.text('TIME!', geo.CW / 2, geo.CH / 2, 200, '#fff', 'center', 50);
     if (scene === 'reveal') drawReveal();

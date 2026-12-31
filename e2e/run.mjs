@@ -121,7 +121,7 @@ try {
     await A.page.waitForFunction(() => { const s = window.__cc.online(); return s.players.length === 3 && s.players.filter((p) => p.bot).length === 1; }, null, { timeout: 25000 });
     st = await A.online();
     ok('main room: the computer stays as the third player for two people', st.players.filter((p) => p.bot).length === 1 && st.players.length === 3, JSON.stringify(st.players.map((p) => p.name)));
-    ok('main room: settings are fixed medium / 20 s', JSON.stringify(st.settings) === JSON.stringify({ size: 'medium', round: 20 }), JSON.stringify(st.settings));
+    ok('main room: settings are start at medium / medium / 15 s', JSON.stringify(st.settings) === JSON.stringify({ size: 'medium', speed: 'medium', round: 15 }), JSON.stringify(st.settings));
     // watching: B joined mid-round or mid-match; wait until both are playing a round together
     await B.page.waitForFunction(() => { const s = window.__cc.online(); return s.view === 'play' && s.rs && s.rs.active.length === 3; }, null, { timeout: 40000 });
     await B.shot('main-6-second-human-playing');

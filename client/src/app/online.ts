@@ -2,7 +2,7 @@
 //  - screens (name, main/friend, share link, lobby) are DOM; every piece of text goes in with textContent, never innerHTML
 //  - the board is the shared engine fed with the server's tap log (tick-stamped); late packets rewind and replay
 //  - your own tap shows at once as a "ghost" circle, then the server's copy takes over
-import { balloonEase, balloonTicks, DT, MAX_ROUNDS, sizeRadius, TICK_RATE } from '../../../shared/engine/config';
+import { balloonEase, DT, MAX_ROUNDS, sizeRadius, TICK_RATE } from '../../../shared/engine/config';
 import { Game } from '../../../shared/engine/game';
 import { Sim } from './sim';
 import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES } from '../../../shared/protocol';
@@ -302,7 +302,7 @@ export class Online {
     const g = this.sim?.game, n = this.rs?.n ?? 0, k = 1 - Math.pow(0.0001, dt * 1.6);
     if (g) for (let i = 0; i < n; i++) { const target = this.view === 'reveal' || this.view === 'timeup' ? (this.re?.pct[i] ?? 0) / 100 : g.counts[i] / g.cells; this.shown[i] = (this.shown[i] ?? 0) + (target - (this.shown[i] ?? 0)) * k; }
     // ghosts: drop when the server copy has fully swelled, or the tap never came back
-    const T = this.sim ? balloonTicks(this.sim.game.maxR) : 70, now = performance.now();
+    const T = this.sim ? this.sim.game.fillTicks : 70, now = performance.now();
     this.ghosts = this.ghosts.filter((gh) => {
       const age = now - gh.t0, ct = this.confirmed.get(gh.n);
       if (ct === undefined) return age < 1800;
@@ -342,6 +342,7 @@ export class Online {
     const sz = r.settings.size, rd = r.settings.round, host = this.iAmHost && r.kind === 'private' && r.phase === 'lobby';
     if (r.kind === 'private') {
       this.setBox.appendChild(el('h3', '', 'CIRCLE SIZE')); this.setBox.appendChild(this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], sz, host, (v) => net.emit('settings', { size: v })));
+      this.setBox.appendChild(el('h3', '', 'SPEED')); this.setBox.appendChild(this.chips([['slow', 'SLOW'], ['medium', 'MEDIUM'], ['fast', 'FAST']], r.settings.speed, host, (v) => net.emit('settings', { speed: v })));
       this.setBox.appendChild(el('h3', '', 'ROUND TIME')); this.setBox.appendChild(this.chips(ROUND_CHOICES.map((x) => [String(x), x + 's'] as [string, string]), String(rd), host, (v) => net.emit('settings', { round: Number(v) })));
       if (!host) this.setBox.appendChild(el('p', 'dim', 'The host picks the settings.'));
       const bot = r.players.find((p) => p.bot);
@@ -349,7 +350,7 @@ export class Online {
         this.botBtn = btn(bot ? 'REMOVE THE COMPUTER' : 'ADD A COMPUTER', 'ghost'); this.botBtn.id = 'bot-btn'; this.botBtn.disabled = !bot && !r.canAddBot;
         this.botBtn.onclick = () => net.emit(bot ? 'removeBot' : 'addBot'); this.setBox.appendChild(this.botBtn);
       }
-    } else this.setBox.appendChild(el('p', 'dim', `${sz.toUpperCase()} circles, ${rd} seconds. First to 3 wins.`));
+    } else this.setBox.appendChild(el('p', 'dim', `${sz} circles, ${r.settings.speed} speed, ${rd} seconds. First to 3 wins. The winner picks the next game.`));
   }
   private chips(opts: [string, string][], cur: string, enabled: boolean, onPick: (v: string) => void) {
     const row = el('div', 'chips');
@@ -368,11 +369,15 @@ export class Online {
   }
   private renderNext() {
     const r = this.room; this.nextBox.replaceChildren();
-    const show = !!r && r.kind === 'private' && this.iAmHost && this.view === 'matchEnd' && r.phase === 'matchEnd';
+    const show = !!r && this.view === 'matchEnd' && r.phase === 'matchEnd' && r.picker >= 0;
     this.nextBox.hidden = !show; if (!show || !r) return;
-    const cr = this.env.canvas.getBoundingClientRect(); this.nextBox.style.top = (cr.top + cr.height * 0.845) + 'px'; this.nextBox.style.bottom = 'auto';
-    this.nextBox.appendChild(this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], r.settings.size, true, (v) => net.emit('settings', { size: v })));
-    this.nextBox.appendChild(this.chips(ROUND_CHOICES.map((x) => [String(x), x + 's'] as [string, string]), String(r.settings.round), true, (v) => net.emit('settings', { round: Number(v) })));
+    const mine = r.picker === r.you, who = r.players.find((p) => p.seat === r.picker)?.name ?? '';
+    const cr = this.env.canvas.getBoundingClientRect(); this.nextBox.style.top = (cr.top + cr.height * 0.68) + 'px'; this.nextBox.style.bottom = 'auto';
+    this.nextBox.appendChild(el('h3', 'pick', mine ? 'YOU PICK THE NEXT GAME' : `${who} is picking the next game`));
+    const row = (label: string, chips: HTMLElement) => { const d = el('div', 'nrow'); d.appendChild(el('span', 'nl', label)); d.appendChild(chips); this.nextBox.appendChild(d); };
+    row('SIZE', this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], r.settings.size, mine, (v) => net.emit('settings', { size: v })));
+    row('SPEED', this.chips([['slow', 'SLOW'], ['medium', 'MEDIUM'], ['fast', 'FAST']], r.settings.speed, mine, (v) => net.emit('settings', { speed: v })));
+    row('TIME', this.chips(ROUND_CHOICES.map((x) => [String(x), x + 's'] as [string, string]), String(r.settings.round), mine, (v) => net.emit('settings', { round: Number(v) })));
   }
   private layoutSides() {
     const cw = Math.min(innerWidth, innerHeight * 1080 / 1920), side = Math.max(160, (innerWidth - cw) / 2 - 24);
@@ -419,7 +424,7 @@ export class Online {
       c.save(); c.beginPath(); c.rect(geo.ax, geo.ay, geo.bw, geo.bh); c.clip(); c.globalAlpha = 0.1 + 0.07 * (1 - ph);
       R.text(String(Math.ceil(left)), geo.CW / 2, geo.ay + geo.bh / 2, 700 + 120 * (1 - ph), '#ff3b3b', 'center', 0); c.restore();
     }
-    if (!over) R.hudOnline(g, this.shown, rs.round, this.re?.wins ?? rs.wins, rs.names, rs.active, this.env.audio.muted, `${rs.size.toUpperCase()}  ${Math.round(rs.roundTicks / TICK_RATE)}s`, left);
+    if (!over) R.hudOnline(g, this.shown, rs.round, this.re?.wins ?? rs.wins, rs.names, rs.active, this.env.audio.muted, `${rs.size.toUpperCase()}  ${rs.speed.toUpperCase()}  ${Math.round(rs.roundTicks / TICK_RATE)}s`, left);
     if (this.view === 'count') this.drawCount();
     else if (this.view === 'timeup') R.text('TIME!', geo.CW / 2, geo.CH / 2, 200, '#fff', 'center', 50);
     else if (this.view === 'reveal') this.drawReveal();
@@ -438,7 +443,7 @@ export class Online {
   }
   private centerText(t: string, dy: number) { if (t) this.env.R.text(t, geo.CW / 2, geo.CH / 2 + dy, 70, '#fff', 'center', 0); }
   private drawGhosts(g: Game) {
-    const { R } = this.env, c = R.ctx, now = performance.now(), T = balloonTicks(g.maxR) * TICK_MS;
+    const { R } = this.env, c = R.ctx, now = performance.now(), T = g.fillTicks * TICK_MS;
     c.save(); c.beginPath(); c.rect(geo.ax, geo.ay, geo.bw, geo.bh); c.clip(); c.translate(geo.ax, geo.ay); c.scale(geo.s, geo.s);
     for (const gh of this.ghosts) {
       const a = Math.min(1, (now - gh.t0) / T), r = g.maxR * balloonEase(Math.max(a, 0.02));
@@ -493,7 +498,7 @@ export class Online {
       R.text(`${m.avgPct[i].toFixed(1)}%`, x, y + 210, 38, '#aaa', 'center', 0, 400);
     });
     const secs = Math.max(0, Math.ceil(m.nextIn / 1000 - this.viewT));
-    R.text(secs > 0 ? `next game in ${secs}` : 'next game starting...', geo.CW / 2, this.room?.kind === 'private' && this.iAmHost ? 1560 : 1780, 42, '#fff', 'center');
+    R.text(secs > 0 ? `next game in ${secs}` : 'next game starting...', geo.CW / 2, (this.room?.picker ?? -1) >= 0 ? 1225 : 1780, 42, '#fff', 'center');
   }
 
   // ======================= test hooks =======================
@@ -502,7 +507,7 @@ export class Online {
     return {
       active: this.active, settings: this.room?.settings ?? null, view: this.view, phase: this.room?.phase ?? null, code: this.room?.code ?? null, you: this.room?.you ?? -1, players: this.room?.players.map((p) => ({ name: p.name, seat: p.seat, bot: p.bot, wins: p.wins })) ?? [],
       tick: g?.tick ?? 0, counts: g ? Array.from(g.counts) : [], cells: g?.cells ?? 0, rebuilds: this.sim?.rebuilds ?? 0, ghosts: this.ghosts.length, delay: this.delay, rtt: net.rtt, offset: net.offset,
-      re: this.re, me: this.me, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null,
+      re: this.re, me: this.me, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null,
     };
   }
   dropSocket() { net.socket.io.engine?.close(); }

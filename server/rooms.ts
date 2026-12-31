@@ -61,6 +61,7 @@ export class Room {
   chatBucket = new Map<number, { t: number; n: number }>();
   closed = false;
   lastHumans = 0;
+  winnerSeat = -1; // main room, after a match: the human who won it picks the next game's settings
   resetAfter = false; // a bot left mid-round: start a fresh match after this round
   rng = mulberry32((Date.now() & 0xffffff) | 1);
 
@@ -130,6 +131,7 @@ export class Room {
     if (!s.bot) this.note(`${s.name} just left.`);
     if (this.phase === 'play' || this.phase === 'count') { s.left = true; s.queue.length = 0; } // stays in this round's picture, gone after it
     else this.seats[seat] = null;
+    if (this.winnerSeat === seat) this.winnerSeat = -1;
     if (this.hostSeat === seat) { const h = this.humans()[0]; this.hostSeat = h ? h.seat : -1; }
     this.rooms.streakLeft(s.username);
     this.afterMembership(true);
@@ -160,7 +162,7 @@ export class Room {
     // new faces, new match: somebody joined a lone human who was playing the computer, or the computer just stepped out
     if (crowd || (humans === 2 && this.lastHumans === 1)) { if (this.phase === 'play' || this.phase === 'count') this.resetAfter = true; else this.resetMatch(); }
     this.lastHumans = humans;
-    if (humans === 0) { for (const b of this.bots()) this.removeSeat(b.seat, true); this.cancelBotTimer(); return; }
+    if (humans === 0) { this.settings = { ...DEFAULT_ROOM_SETTINGS }; for (const b of this.bots()) this.removeSeat(b.seat, true); this.cancelBotTimer(); return; }
     const wanted = () => { const h = this.humans().length; return h >= 1 && h <= MAIN_BOT_MAX_HUMANS && this.bots().length === 0; };
     if (wanted() && !this.botTimer) {
       const d = this.T.botJoinMin + Math.floor(this.rng() * (this.T.botJoinMax - this.T.botJoinMin));
@@ -179,12 +181,14 @@ export class Room {
   }
 
   // ---------- settings ----------
+  picker() { return !this.canChangeSettings() ? -1 : this.kind === 'private' ? this.hostSeat : this.phase === 'matchEnd' ? this.winnerSeat : -1; }
   canChangeSettings() { return this.phase === 'matchEnd' || (this.phase === 'lobby' && this.roundsPlayed === 0); }
   setSettings(seat: number, data: unknown): boolean {
-    if (this.kind !== 'private' || seat !== this.hostSeat || !this.canChangeSettings() || !data || typeof data !== 'object') return false;
-    const d = data as { size?: unknown; round?: unknown };
+    if (seat < 0 || seat !== this.picker() || !data || typeof data !== 'object') return false;
+    const d = data as { size?: unknown; speed?: unknown; round?: unknown };
     let changed = false;
     if (d.size === 'small' || d.size === 'medium' || d.size === 'large') { this.settings.size = d.size as SizeName; changed = true; }
+    if (d.speed === 'slow' || d.speed === 'medium' || d.speed === 'fast') { this.settings.speed = d.speed; changed = true; }
     if (typeof d.round === 'number' && ROUND_CHOICES.includes(d.round)) { this.settings.round = d.round; changed = true; }
     if (changed) this.broadcastState();
     return changed;
@@ -233,7 +237,7 @@ export class Room {
   roundStartMsg(): RoundStart {
     const n = Math.max(...this.active) + 1;
     return {
-      round: this.roundNo, goAt: this.goAt, serverNow: Date.now(), roundTicks: this.roundTicks, size: this.settings.size, n, active: this.active,
+      round: this.roundNo, goAt: this.goAt, serverNow: Date.now(), roundTicks: this.roundTicks, size: this.settings.size, speed: this.settings.speed, n, active: this.active,
       names: this.names(), wins: [...this.wins],
     };
   }
@@ -243,7 +247,7 @@ export class Room {
     this.timer = null;
     if (this.present().filter((s) => s.inRound).length < 2) { this.abort(); this.broadcastState(); return; }
     const n = Math.max(...this.active) + 1;
-    this.game = createGame({ players: n, mode: 'classic', size: this.settings.size, roundTicks: this.roundTicks, orient: 'tall' });
+    this.game = createGame({ players: n, mode: 'classic', size: this.settings.size, speed: this.settings.speed, roundTicks: this.roundTicks, orient: 'tall' });
     for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, 'medium', this.rng, this.game.w, this.game.h);
     this.phase = 'play';
     this.goAt = Math.max(this.goAt, Date.now() - 5); // clients computed ticks from the announced goAt
@@ -341,6 +345,7 @@ export class Room {
         winners: cand, wins: [...this.wins], avgPct: this.totals.map((t) => Math.round((t / Math.max(1, this.roundsPlayed)) * 10) / 10),
         names: this.names(), active: [...act], nextIn: this.T.matchEndMs,
       };
+      this.winnerSeat = cand.length === 1 && !this.seats[cand[0]]?.bot ? cand[0] : -1;
       this.phase = 'matchEnd'; this.io.to(this.chan).emit('matchEnd', msg); this.broadcastState();
       this.timer = setTimeout(() => { this.timer = null; this.resetMatch(); this.phase = 'lobby'; this.broadcastState(); if (this.canStart()) this.scheduleStart(1500); }, this.T.matchEndMs);
     } else this.beginRound();
@@ -385,6 +390,7 @@ export class Room {
     }));
     return {
       code: this.code, kind: this.kind, phase: this.phase, you: conn ? conn.seat : -1, settings: { ...this.settings }, players, max: MAX_SEATS,
+      picker: this.picker(),
       canAddBot: this.kind === 'private' && !this.isFull() && this.bots().length < 3, startsIn: this.startsAt ? Math.max(0, this.startsAt - Date.now()) : undefined,
     };
   }
