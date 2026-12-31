@@ -129,7 +129,7 @@ export class Online {
     sci.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.sendChat(sci); });
     this.sideR.append(this.sideInfo, this.sideLink, this.sideChat, sci);
   }
-  nameMsg2!: HTMLElement; meLine!: HTMLElement;
+  nameMsg2!: HTMLElement; meLine!: HTMLElement; reEvents: TapEvent[] = []; simCountsAtEnd: number[] = [];
   private meText() { const a = this.acct, s = this.streak; return a ? `${a.username}  score ${a.score ?? 100}  |  streak ${s.cur.games} (${s.cur.points} pts)  |  best ${s.top.games}` : ''; }
 
   private show(id: string | null) {
@@ -263,8 +263,9 @@ export class Online {
   }
   private onRoundEnd(re: RoundEnd) {
     this.re = re; this.finishSim(); this.setView('timeup');
+    this.reEvents = this.sim ? [...this.sim.byTick.values()].flat() : [];
     this.env.audio.timeUp(); this.env.fx.flash = 0.4;
-    if (this.sim) { const mine = re.counts.slice(0, this.rs?.n ?? 0).map((c, i) => c - (this.sim!.game.counts[i] ?? 0)); this.desync = mine.reduce((a, b) => a + Math.abs(b), 0); }
+    if (this.sim) { const mine = re.counts.slice(0, this.rs?.n ?? 0).map((c, i) => c - (this.sim!.game.counts[i] ?? 0)); this.desync = mine.reduce((a, b) => a + Math.abs(b), 0); this.simCountsAtEnd = Array.from(this.sim.game.counts); }
     this.refreshUi();
   }
   private finishSim() { if (this.sim && this.rs) this.sim.advance(this.rs.roundTicks); }
@@ -497,7 +498,7 @@ export class Online {
     return {
       active: this.active, settings: this.room?.settings ?? null, view: this.view, phase: this.room?.phase ?? null, code: this.room?.code ?? null, you: this.room?.you ?? -1, players: this.room?.players.map((p) => ({ name: p.name, seat: p.seat, bot: p.bot, wins: p.wins })) ?? [],
       tick: g?.tick ?? 0, counts: g ? Array.from(g.counts) : [], cells: g?.cells ?? 0, rebuilds: this.sim?.rebuilds ?? 0, ghosts: this.ghosts.length, delay: this.delay, rtt: net.rtt, offset: net.offset,
-      re: this.re, me: this.me, desync: this.desync, rs: this.rs ? { round: this.rs.round, size: this.rs.size, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null,
+      re: this.re, me: this.me, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null,
     };
   }
   dropSocket() { net.socket.io.engine?.close(); }

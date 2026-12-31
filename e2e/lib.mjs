@@ -27,7 +27,12 @@ export async function launch() {
 export async function addLatency(page, lag, jitter) {
   await page.routeWebSocket(/socket\.io/, (ws) => {
     const server = ws.connectToServer();
-    const pipe = (send) => { let last = 0; return (m) => { const at = Math.max(last, Date.now() + lag + (Math.random() * 2 - 1) * jitter); last = at; setTimeout(() => send(m), Math.max(0, at - Date.now())); }; };
+    // strictly ordered delay line (a TCP stream never reorders; plain setTimeouts can swap two frames due in the same millisecond)
+    const pipe = (send) => {
+      const q = []; let last = 0, busy = false;
+      const drain = () => { if (!q.length) { busy = false; return; } const wait = q[0].at - Date.now(); if (wait > 0) return void setTimeout(drain, wait); send(q.shift().m); drain(); };
+      return (m) => { const at = Math.max(last, Date.now() + lag + (Math.random() * 2 - 1) * jitter); last = at; q.push({ at, m }); if (!busy) { busy = true; setTimeout(drain, 0); } };
+    };
     const toServer = pipe((m) => server.send(m)), toPage = pipe((m) => ws.send(m));
     ws.onMessage(toServer); server.onMessage(toPage);
     ws.onClose((c, r) => server.close({ code: c, reason: r })); server.onClose((c, r) => ws.close({ code: c, reason: r }));
