@@ -58,7 +58,10 @@ export class MemoryStore implements Store {
 export class PgStore implements Store {
   readonly kind = 'postgres' as const;
   pool: Pool;
-  constructor(cfg: ConstructorParameters<typeof Pool>[0]) { this.pool = new Pool(cfg); this.pool.on('error', (e) => console.error('pg pool:', e.message)); }
+  constructor(cfg: ConstructorParameters<typeof Pool>[0] | Pool) {
+    this.pool = cfg instanceof Pool || typeof (cfg as unknown as Pool).query === 'function' ? (cfg as unknown as Pool) : new Pool(cfg as ConstructorParameters<typeof Pool>[0]);
+    this.pool.on?.('error', (e: Error) => console.error('pg pool:', e.message));
+  }
   async init() {
     await this.pool.query('SELECT 1');
     // same idempotent creation as the original (never drops or alters anything)
