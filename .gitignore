@@ -1,7 +1,8 @@
 node_modules
 .DS_Store
 config.js
-
-# box-side manual backups, not source
+dist
+e2e-out
+*.log
 *.pre-frame
 *.pre-desktop
