@@ -1,5 +1,7 @@
 
 // Music: John's old tracks (public/audio). Effects: synthesized with WebAudio, no sample files.
+import type { Speed } from '../../../shared/engine/config';
+import { roundSong } from './song';
 export class Audio_ {
   ctx: AudioContext | null = null; master!: GainNode; muted = false;
   lobby = new Audio('audio/lobby.mp3'); round = new Audio('audio/round.mp3');
@@ -17,11 +19,12 @@ export class Audio_ {
   toggleMute() { this.muted = !this.muted; this.lobby.muted = this.round.muted = this.muted; if (this.master) this.master.gain.value = this.muted ? 0 : 0.9;
     try { localStorage.setItem('cc.muted', this.muted ? '1' : '0'); } catch { /* private mode */ }
     this.onMute.forEach((f) => f()); return this.muted; }
-  music(which: 'lobby' | 'round' | 'none') {
+  /** round: the song's ending always lands when time runs out, and it plays faster in faster games (John 12/31) */
+  music(which: 'lobby' | 'round' | 'none', seconds = 15, speed: Speed = 'medium') {
     if (which !== 'lobby') this.lobby.pause();
     if (which !== 'round') { this.round.pause(); }
     if (which === 'lobby') void this.lobby.play().catch(() => {});
-    if (which === 'round') { this.round.currentTime = 0; void this.round.play().catch(() => {}); }
+    if (which === 'round') { const r = roundSong(seconds, speed); this.round.playbackRate = r.rate; this.round.currentTime = r.from; void this.round.play().catch(() => {}); }
   }
   private tone(freq: number, dur: number, type: OscillatorType, vol: number, slideTo?: number, delay = 0) {
     if (!this.ctx) return; const t = this.ctx.currentTime + delay;

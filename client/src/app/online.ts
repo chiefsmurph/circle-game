@@ -326,7 +326,7 @@ export class Online {
     if (this.view === 'count' && this.rs) {
       const left = (this.rs.goAt - net.serverNow()) / 1000, sec = Math.ceil(left);
       if (sec !== this.lastBeep && sec >= 1 && sec <= 3) { this.lastBeep = sec; this.env.audio.beep(false); }
-      if (left <= 0) { this.setView('play'); this.env.audio.beep(true); this.env.audio.music('round'); }
+      if (left <= 0) { this.setView('play'); this.env.audio.beep(true); this.env.audio.music('round', this.rs.roundTicks / TICK_RATE, this.rs.speed); }
     }
     if (this.view === 'play' && this.sim && this.rs) {
       const target = Math.floor((net.serverNow() - this.rs.goAt) / TICK_MS) - this.delay;

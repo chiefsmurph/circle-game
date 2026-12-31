@@ -225,7 +225,7 @@ function update() {
     case 'online': online.update(DT); break;
     case 'count': {
       for (const p of players) if (p.src) input.take(p.src); // move cursors, ignore holds
-      if (sceneT >= 3.0) { setScene('play'); audio.music('round'); audio.beep(true); }
+      if (sceneT >= 3.0) { setScene('play'); audio.music('round', M.round, M.speed); audio.beep(true); }
       else { const k = Math.floor(sceneT / 0.9); if (k !== Math.floor((sceneT - DT) / 0.9)) audio.beep(false); }
       break;
     }
