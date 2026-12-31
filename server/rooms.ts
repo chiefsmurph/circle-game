@@ -37,6 +37,7 @@ export interface Seat {
 const TICK_MS = 1000 / TICK_RATE;
 const TAP_BURST = 10, TAP_REFILL = 15; // a fast human (about 8 taps/s) is never limited
 const ARENA = ARENAS.tall;
+const MAIN_BOT_MAX_HUMANS = 2; // main room: the computer is the third player for two people (John 12/31), like the original's roaming bots
 const rid = (n: number) => randomBytes(n).toString('hex');
 
 export class Room {
@@ -59,6 +60,7 @@ export class Room {
   roundTicks = 0;
   chatBucket = new Map<number, { t: number; n: number }>();
   closed = false;
+  lastHumans = 0;
   resetAfter = false; // a bot left mid-round: start a fresh match after this round
   rng = mulberry32((Date.now() & 0xffffff) | 1);
 
@@ -149,18 +151,20 @@ export class Room {
     this.rooms.cleanup(this);
   }
 
-  // ---------- bots (main room: one bot while a human is alone; private: host adds) ----------
+  // ---------- bots (main room: one bot with one or two humans, none from three up; private: host adds) ----------
   private syncBots() {
     if (this.kind !== 'main') return;
     const humans = this.humans().length, bots = this.bots();
-    if (humans >= 2 && bots.length) {
-      for (const b of bots) this.removeSeat(b.seat);
-      if (this.phase === 'play' || this.phase === 'count') this.resetAfter = true; else this.resetMatch(); // new faces, new match
-    }
+    const crowd = humans > MAIN_BOT_MAX_HUMANS && bots.length > 0;
+    if (crowd) for (const b of bots) this.removeSeat(b.seat);
+    // new faces, new match: somebody joined a lone human who was playing the computer, or the computer just stepped out
+    if (crowd || (humans === 2 && this.lastHumans === 1)) { if (this.phase === 'play' || this.phase === 'count') this.resetAfter = true; else this.resetMatch(); }
+    this.lastHumans = humans;
     if (humans === 0) { for (const b of this.bots()) this.removeSeat(b.seat, true); this.cancelBotTimer(); return; }
-    if (humans === 1 && this.bots().length === 0 && !this.botTimer) {
+    const wanted = () => { const h = this.humans().length; return h >= 1 && h <= MAIN_BOT_MAX_HUMANS && this.bots().length === 0; };
+    if (wanted() && !this.botTimer) {
       const d = this.T.botJoinMin + Math.floor(this.rng() * (this.T.botJoinMax - this.T.botJoinMin));
-      this.botTimer = setTimeout(() => { this.botTimer = null; if (!this.closed && this.humans().length === 1 && this.bots().length === 0) this.addBot(); }, d);
+      this.botTimer = setTimeout(() => { this.botTimer = null; if (!this.closed && wanted()) this.addBot(); }, d);
     }
   }
   private cancelBotTimer() { if (this.botTimer) { clearTimeout(this.botTimer); this.botTimer = null; } }
@@ -432,6 +436,8 @@ export class Rooms {
     for (const r of this.byCode.values()) if (r.kind === 'main' && (!r.isFull() || (r.bots().length > 0 && r.humans().length < MAX_SEATS))) return r;
     return this.newMain();
   }
+  /** people (not computers) in the main rooms right now, for the title screen */
+  mainHumans(): number { let n = 0; for (const r of this.byCode.values()) if (r.kind === 'main') n += r.connectedHumans().length; return n; }
   createPrivate(): Room {
     let code = ''; do { code = randomBytes(5).toString('base64url').replace(/[-_]/g, 'x').slice(0, 7).toLowerCase(); } while (this.byCode.has(code));
     const r = new Room(this.c, code, 'private'); this.byCode.set(code, r); return r;

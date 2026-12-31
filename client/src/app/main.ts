@@ -77,8 +77,8 @@ function makeBackdrop() {
   g.over = true; back = g; R.clearTerr();
 }
 
-function startOnline(code?: string) {
-  audio.ui(); onlineOn = true; setScene('online'); applyLayout(); online.open(code);
+function startOnline(want: 'main' | 'friend' | 'code', code?: string) {
+  audio.ui(); onlineOn = true; setScene('online'); applyLayout(); online.open(want, code);
 }
 function startVs(src: Source) { kind = 'vs'; seats = [src]; audio.ui(); startMatch(); }
 function toLocal() { kind = 'local'; seats = []; audio.ui(); setScene('lobby'); }
@@ -151,14 +151,17 @@ function layout(): Layout {
   });
   return { chips, labels, play: [960 - 380, 790, 760, 110], grow: [960 - 200, 722, 400, 46] };
 }
-/** Title buttons, in order. SAME SCREEN needs one device and one pointer per player (keyboards/pads/mouse), so it is hidden on a phone
- *  where fingers are not separate players. PLAY ONLINE is laid out but off until online play exists. */
-const SHOW_ONLINE = true;
-type Btn = { id: 'vs' | 'lo' | 'online'; label: string; sub: string };
+/** Title buttons, in order (John 12/31: push everybody into the one big room). PLAY = the main room, where a computer fills in, so nobody
+ *  waits and nothing says it is empty. SAME SCREEN needs one pointer per player, so it is hidden on a phone. */
+let playingNow = 0; // people in the main room, asked every few seconds while the title is showing
+async function askPlaying() {
+  if (scene !== 'title' || document.hidden) return;
+  try { const j = await (await fetch('online', { cache: 'no-store' })).json() as { playing?: unknown }; playingNow = typeof j.playing === 'number' && j.playing > 0 ? Math.floor(j.playing) : 0; } catch { playingNow = 0; }
+}
+type Btn = { id: 'online' | 'friend' | 'lo'; label: string; sub: string };
 function titleButtons(): Btn[] {
-  const b: Btn[] = [{ id: 'vs', label: 'PLAY THE COMPUTER', sub: 'just you' }];
+  const b: Btn[] = [{ id: 'online', label: 'PLAY', sub: playingNow > 0 ? `${playingNow} playing now` : 'one big room, jump right in' }, { id: 'friend', label: 'PLAY A FRIEND', sub: 'send them a link' }];
   if (!touchDev()) b.push({ id: 'lo', label: 'SAME SCREEN', sub: '2 to 8 friends, one computer' });
-  if (SHOW_ONLINE) b.push({ id: 'online', label: 'PLAY ONLINE', sub: 'with friends far away' });
   return b;
 }
 function titleRects(): { btn: Btn; r: number[] }[] {
@@ -187,15 +190,10 @@ function update() {
 
   switch (scene) {
     case 'title': {
-      const T = titleRects(), tapped = (id: string) => T.some((t) => t.btn.id === id && clicked(t.r[0], t.r[1], t.r[2], t.r[3])), vs = tapped('vs'), lo = tapped('lo');
-      if (tapped('online') || (input.keyEdges.includes('Digit3') && SHOW_ONLINE)) { startOnline(); break; }
-      const pad = input.all().find((s) => s.pressed && s.id.startsWith('pad'));
-      if (vs) startVs(input.mouse);
-      else if (input.keyEdges.includes('Digit1')) startVs(input.pointerSeen ? input.mouse : input.kbA);
-      else if (lo || (input.keyEdges.includes('Digit2') && !touchDev())) toLocal();
-      else if (pad) startVs(pad);
-      else if (input.keyEdges.includes('Enter')) startVs(input.kbB);
-      else if (input.keyEdges.includes('Space')) startVs(input.kbA);
+      const T = titleRects(), tapped = (id: Btn['id']) => T.some((t) => t.btn.id === id && clicked(t.r[0], t.r[1], t.r[2], t.r[3])), key = (k: string) => input.keyEdges.includes(k);
+      if (tapped('friend') || key('Digit2')) startOnline('friend');
+      else if (tapped('lo') || (key('Digit3') && !touchDev())) toLocal();
+      else if (tapped('online') || key('Digit1') || key('Enter') || key('Space') || input.all().some((s) => s.pressed && s.id.startsWith('pad'))) startOnline('main');
       break;
     }
     case 'lobby': lobbyUpdate(); break;
@@ -303,7 +301,7 @@ function drawPointer() { if (!input.pointerSeen) return; const c = R.ctx; c.setT
 function drawTitle() {
   const T = titleRects(), touch = touchDev(), tall = geo.tall;
   R.logo(geo.CW / 2, tall ? 560 : 400, tall ? 1.6 : 1.0);
-  for (const { btn, r } of T) R.pill(r[0], r[1], r[2], r[3], btn.label, false, hit(r[0], r[1], r[2], r[3]), tall ? 64 : 40, btn.sub);
+  for (const { btn, r } of T) R.pill(r[0], r[1], r[2], r[3], btn.label, btn.id === 'online', hit(r[0], r[1], r[2], r[3]), tall ? 64 : 40, btn.sub);
   if (tall) {
     const ly = T[T.length - 1].r[1] + T[T.length - 1].r[3] + 80;
     wrap('Tap to drop a circle. New circles cover old ones. Most area wins.', 36).forEach((l, i) => R.text(l, geo.CW / 2, ly + i * 58, 42, '#fff', 'center', 0, 700));
@@ -311,7 +309,7 @@ function drawTitle() {
     return;
   }
   R.text('Tap to drop a circle. New circles cover old ones. Most area wins.', geo.CW / 2, 855, 30, '#fff', 'center', 0, 700);
-  R.text('1 play the computer     2 same screen     M mute     F fullscreen     Esc back', geo.CW / 2, 906, 22, '#9a9a9a', 'center', 0, 400);
+  R.text('1 play     2 play a friend     3 same screen     M mute     F fullscreen     Esc back', geo.CW / 2, 906, 22, '#9a9a9a', 'center', 0, 400);
 }
 
 function drawLobby() {
@@ -483,8 +481,9 @@ async function boot() {
     exit: () => { onlineOn = false; applyLayout(); audio.music('lobby'); setScene('title'); seats = []; R.clearTerr(); },
   });
   audio.music('lobby'); setScene('title');
+  void askPlaying(); setInterval(() => void askPlaying(), 4000);
   const joinCode = qs.get('g');
-  if (joinCode && /^[a-z0-9]{3,16}$/.test(joinCode)) startOnline(joinCode);
+  if (joinCode && /^[a-z0-9]{3,16}$/.test(joinCode)) startOnline('code', joinCode);
   if (auto) {
     const [n, d] = auto.split(':'); const bots = Math.max(2, Math.min(8, +n || 4));
     kind = 'vs'; seats = []; S.diff = (d as Difficulty) || 'hard'; S.bots = bots;
@@ -496,7 +495,7 @@ async function boot() {
     counts: () => Array.from(game.counts), tick: () => game.tick, match: () => ({ ...match }), settings: () => ({ ...S, M }),
     ff: (sec: number) => { ff += Math.round(sec / DT); }, resetPerf: () => { perf.frames.length = 0; perf.work.length = 0; },
     perf: () => ({ n: perf.frames.length, avgFrame: perf.frames.reduce((a, b) => a + b, 0) / Math.max(1, perf.frames.length), p95Frame: pct(perf.frames, 0.95), p99Frame: pct(perf.frames, 0.99), maxFrame: Math.max(0, ...perf.frames), avgWork: perf.work.reduce((a, b) => a + b, 0) / Math.max(1, perf.work.length), p99Work: pct(perf.work, 0.99), maxWork: Math.max(0, ...perf.work) }),
-    goto: (s: Scene) => setScene(s), canvas, ready: true, layout: () => layout(), geo: () => ({ ...geo }), title: () => titleRects(),
+    goto: (s: Scene) => setScene(s), solo: () => startVs(input.mouse), canvas, ready: true, layout: () => layout(), geo: () => ({ ...geo }), title: () => titleRects(),
     arena: () => ({ w: game.w, h: game.h, cells: game.cells }), online: () => online.debug(), onlineTap: (x: number, y: number) => online.tapAt(x, y), dropSocket: () => online.dropSocket(),
   };
   requestAnimationFrame(frame);

@@ -57,6 +57,7 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
     router.use((req, res, next) => { if (!req.path.startsWith('/classic')) res.setHeader('Content-Security-Policy', csp); next(); });
     router.use(express.static(staticDir, { index: 'index.html', setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); else if (/\/assets\//.test(p)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
   }
+  router.get('/online', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ playing: rooms.mainHumans() }); });
   router.get('/healthz', (_req, res) => { res.type('text').send('ok'); });
   app.use(base, router);
   app.use('/', router);

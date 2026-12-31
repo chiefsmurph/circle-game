@@ -54,7 +54,8 @@ export class Player {
   async tapRect(r) { const p = await this.canvasPt(r[0] + r[2] / 2, r[1] + r[3] / 2); await this.click(p.x, p.y); }
   async click(x, y) { if (this.opts.hasTouch) await this.page.touchscreen.tap(x, y); else await this.page.mouse.click(x, y); }
   async arenaTap(x, y) { const g = await this.cc('c.geo()'), p = await this.canvasPt(g.ax + x * g.s, g.ay + y * g.s); await this.click(p.x, p.y); }
-  async pressOnline() { const T = await this.cc('c.title()'); const b = T.find((t) => t.btn.id === 'online'); await this.tapRect(b.r); }
+  async pressBtn(id) { const T = await this.cc('c.title()'); await this.tapRect(T.find((t) => t.btn.id === id).r); }
+  async pressOnline() { await this.pressBtn('online'); }
   async shot(name) { await this.page.screenshot({ path: `${OUT}${name}.png` }); return `${OUT}${name}.png`; }
   async waitDom(sel, ms = 15000) { await this.page.waitForSelector(sel, { state: 'visible', timeout: ms }); }
   async enterName(name) {

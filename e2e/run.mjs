@@ -9,13 +9,10 @@ const want = process.argv.slice(2);
 const rname = () => 'p' + Math.random().toString(36).slice(2, 8);
 
 async function toLobbyAsHost(p, name, shots) {
-  await p.pressOnline();
+  await p.pressBtn('friend');
   await p.waitDom('#name-input');
   if (shots) await p.shot(shots + '-1-name-box');
   await p.page.fill('#name-input', name); await p.page.click('#name-go');
-  await p.waitDom('#choose-friend');
-  if (shots) await p.shot(shots + '-2-choose-main-or-friend');
-  await p.page.click('#choose-friend');
   await p.waitDom('#share-btn');
   await p.page.waitForFunction(() => document.querySelector('#share-link').textContent.includes('?g='));
   if (shots) await p.shot(shots + '-3-share-link');
@@ -112,7 +109,6 @@ try {
     // --- main room: bot in, bot out, remembered name, reconnect ---
     const A = new Player(browser, 'mainA', PHONE, S.base), B = new Player(browser, 'mainB', DESK, S.base);
     await A.open(S.base); const nameA = rname(); await A.pressOnline(); await A.waitDom('#name-input'); await A.page.fill('#name-input', nameA); await A.page.click('#name-go');
-    await A.waitDom('#choose-main'); await A.shot('main-2-choose'); await A.page.click('#choose-main');
     await A.waitDom('#lobby-players');
     await A.page.waitForFunction(() => [...document.querySelectorAll('#lobby-players .pl')].some((r) => r.textContent.includes('COMPUTER')), null, { timeout: 8000 });
     let st = await A.online();
@@ -122,23 +118,22 @@ try {
     for (let i = 0; i < 14; i++) { await A.arenaTap(60 + Math.random() * 960, 60 + Math.random() * 1460); await sleep(250); }
     await A.shot('main-5-mid-round-vs-computer');
     await B.open(S.base); const nameB = rname(); await B.pressOnline(); await B.waitDom('#name-input'); await B.page.fill('#name-input', nameB); await B.page.click('#name-go');
-    await B.waitDom('#choose-main'); await B.page.click('#choose-main');
-    await A.page.waitForFunction(() => { const s = window.__cc.online(); return s.players.length === 2 && !s.players.some((p) => p.bot); }, null, { timeout: 25000 });
+    await A.page.waitForFunction(() => { const s = window.__cc.online(); return s.players.length === 3 && s.players.filter((p) => p.bot).length === 1; }, null, { timeout: 25000 });
     st = await A.online();
-    ok('main room: the computer leaves when a second human arrives', !st.players.some((p) => p.bot) && st.players.length === 2, JSON.stringify(st.players.map((p) => p.name)));
+    ok('main room: the computer stays as the third player for two people', st.players.filter((p) => p.bot).length === 1 && st.players.length === 3, JSON.stringify(st.players.map((p) => p.name)));
     ok('main room: settings are fixed medium / 20 s', JSON.stringify(st.settings) === JSON.stringify({ size: 'medium', round: 20 }), JSON.stringify(st.settings));
     // watching: B joined mid-round or mid-match; wait until both are playing a round together
-    await B.page.waitForFunction(() => { const s = window.__cc.online(); return s.view === 'play' && s.rs && s.rs.active.length === 2; }, null, { timeout: 40000 });
+    await B.page.waitForFunction(() => { const s = window.__cc.online(); return s.view === 'play' && s.rs && s.rs.active.length === 3; }, null, { timeout: 40000 });
     await B.shot('main-6-second-human-playing');
     // reconnect inside 20 s: same seat, game goes on
     const seatBefore = (await B.online()).you; await B.cc('c.dropSocket()');
     await B.page.waitForFunction(() => document.querySelector('#conn') && !document.querySelector('#conn').hidden, null, { timeout: 5000 }).catch(() => {});
     await B.page.waitForFunction((n) => { const s = window.__cc.online(); return s.phase && s.you === n && document.querySelector('#conn').hidden; }, seatBefore, { timeout: 15000 });
     ok('reconnect: same seat after the connection dropped', (await B.online()).you === seatBefore, 'seat ' + seatBefore);
-    const stA = await A.online(); ok('reconnect: the other player never lost the room', stA.players.length === 2 && stA.players.every((p) => p.name));
-    // remembered name: reload goes straight to the menu
+    const stA = await A.online(); ok('reconnect: the other player never lost the room', stA.players.length === 3 && stA.players.every((p) => p.name));
+    // remembered name: reload goes straight into the room
     await A.page.reload(); await A.page.waitForFunction(() => window.__cc && window.__cc.ready); await sleep(500); await A.pressOnline();
-    await A.waitDom('#choose-main', 10000);
+    await A.page.waitForFunction(() => window.__cc.online().account && window.__cc.online().code === 'main-1', null, { timeout: 10000 });
     ok('names: remembered on the device (no name box after a reload)', (await A.online()).account === nameA);
     await A.close(); await B.close();
   }
@@ -149,17 +144,17 @@ try {
       P.ctx = await browser.newContext(opts); P.page = await P.ctx.newPage(); P.page.on('websocket', () => sockets++); P.page.on('pageerror', (e) => P.errs.push(String(e)));
       await P.page.goto(S.base); await P.page.waitForFunction(() => window.__cc && window.__cc.ready); await sleep(500);
       await P.shot('offline-1-title-' + label);
-      const T = await P.cc('c.title()'); await P.tapRect(T.find((t) => t.btn.id === 'vs').r);
+      await P.cc('c.solo()');
       await P.page.waitForFunction(() => window.__cc.scene() === 'play', null, { timeout: 10000 });
       for (let i = 0; i < 6; i++) { await P.arenaTap(100 + i * 150, 300 + i * 120); await sleep(200); }
       await P.cc('c.ff(6)'); await sleep(300);
       const counts = await P.cc('c.counts()');
-      ok(`offline ${label}: PLAY THE COMPUTER runs the match locally (circles placed)`, counts.reduce((a, b) => a + b, 0) > 0, JSON.stringify(counts));
+      ok(`offline ${label}: a solo match runs locally (circles placed)`, counts.reduce((a, b) => a + b, 0) > 0, JSON.stringify(counts));
       await P.shot('offline-2-vs-computer-' + label);
       ok(`offline ${label}: no websocket was opened`, sockets === 0 && P.errs.length === 0, `sockets ${sockets} errs ${P.errs.join(' / ')}`);
       if (label === 'computer') {
         await P.page.keyboard.press('Escape'); await sleep(300);
-        await P.page.keyboard.press('Digit2'); await P.page.waitForFunction(() => window.__cc.scene() === 'lobby');
+        await P.page.keyboard.press('Digit3'); await P.page.waitForFunction(() => window.__cc.scene() === 'lobby');
         await P.page.keyboard.press('Space'); await P.page.keyboard.press('Enter'); await sleep(200); await P.page.keyboard.press('Space');
         await P.page.waitForFunction(() => window.__cc.scene() === 'count' || window.__cc.scene() === 'play', null, { timeout: 5000 });
         ok('offline computer: SAME SCREEN starts with two local players', true);

@@ -73,9 +73,9 @@ export class Online {
 
     // --- choose ---
     const c = this.screen('scr-choose'), cc = el('div', 'card'); c.appendChild(cc);
-    cc.appendChild(el('h2', '', 'PLAY ONLINE'));
+    cc.appendChild(el('h2', '', 'CIRCLE CLASH'));
     this.hello = el('p', 'dim'); cc.appendChild(this.hello);
-    const mr = btn('MAIN ROOM', '', 'jump in with whoever is here'); mr.id = 'choose-main'; cc.appendChild(mr);
+    const mr = btn('PLAY', '', 'one big room, jump right in'); mr.id = 'choose-main'; cc.appendChild(mr);
     const fr = btn('PLAY A FRIEND', '', 'a private game: share a link'); fr.id = 'choose-friend'; cc.appendChild(fr);
     const hs = btn('HIGH SCORES', 'ghost'); cc.appendChild(hs);
     const cb = btn('BACK', 'ghost'); cc.appendChild(cb);
@@ -129,6 +129,7 @@ export class Online {
     sci.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.sendChat(sci); });
     this.sideR.append(this.sideInfo, this.sideLink, this.sideChat, sci);
   }
+  private want: 'main' | 'friend' | 'code' | null = null;
   nameMsg2!: HTMLElement; meLine!: HTMLElement; reEvents: TapEvent[] = []; simCountsAtEnd: number[] = [];
   private meText() { const a = this.acct, s = this.streak; return a ? `${a.username}  score ${a.score ?? 100}  |  streak ${s.cur.games} (${s.cur.points} pts)  |  best ${s.top.games}` : ''; }
 
@@ -138,8 +139,9 @@ export class Online {
   }
 
   // ======================= flow =======================
-  open(code?: string) {
-    this.active = true; this.wantCode = code ?? null; this.env.goTall(true);
+  /** main = straight into the big room, friend = straight to a new private link, code = a link somebody sent */
+  open(want: 'main' | 'friend' | 'code', code?: string) {
+    this.active = true; this.want = want; this.wantCode = code ?? null; this.env.goTall(true);
     this.view = 'menu'; this.room = null; this.re = null; this.sim = null; this.rs = null;
     if (!this.started) { this.started = true; net.start(); this.wire(); } else if (!net.connected) net.socket.connect();
     this.show(null); this.refreshUi();
@@ -158,7 +160,9 @@ export class Online {
   }
   private afterLogin() {
     this.hello.textContent = `Hi ${this.acct!.username}  (score ${this.acct!.score ?? 100})`;
-    if (this.wantCode) { const c = this.wantCode; this.wantCode = null; void this.joinCode(c); } else this.show('scr-choose');
+    if (this.wantCode) { const c = this.wantCode; this.wantCode = null; void this.joinCode(c); }
+    else if (this.want === 'main') void this.joinMain(); else if (this.want === 'friend') void this.createFriend(); else this.show('scr-choose');
+    this.want = null;
   }
   private once<T>(ev: string, ms = 8000): Promise<T | null> {
     return new Promise((res) => { const t = setTimeout(() => { net.socket.off(ev, f); res(null); }, ms); const f = (d: T) => { clearTimeout(t); res(d); }; net.socket.once(ev, f); });
@@ -181,11 +185,11 @@ export class Online {
     if (r.res !== 'good') { this.nameMsg.textContent = r.msg; return; }
     this.acct = { username: r.username!, handshake: r.handshake!, score: r.score }; saveAccount(this.acct); this.nameMsg.textContent = ''; this.afterLogin();
   }
-  private async joinMain() { this.nameMsg2.textContent = ''; const r = await net.call('play', { mode: 'main' }); if (!r?.ok) this.nameMsg2.textContent = r?.error ?? 'could not join'; }
-  private async createFriend() { this.nameMsg2.textContent = ''; const r = await net.call('play', { mode: 'create' }); if (!r?.ok) this.nameMsg2.textContent = r?.error ?? 'could not start'; }
+  private async joinMain() { this.nameMsg2.textContent = ''; const r = await net.call('play', { mode: 'main' }); if (!r?.ok) { this.show('scr-choose'); this.nameMsg2.textContent = r?.error ?? 'could not join'; } }
+  private async createFriend() { this.nameMsg2.textContent = ''; const r = await net.call('play', { mode: 'create' }); if (!r?.ok) { this.show('scr-choose'); this.nameMsg2.textContent = r?.error ?? 'could not start'; } }
   private async joinCode(code: string) {
     const r = await net.call('play', { mode: 'code', code });
-    if (!r?.ok) { this.show('scr-choose'); this.nameMsg2.textContent = 'That game is not there any more. Start a new one or join the main room.'; }
+    if (!r?.ok) { this.show('scr-choose'); this.nameMsg2.textContent = 'That game is not there any more. Start a new one, or tap PLAY.'; }
   }
   leave() {
     net.emit('leaveRoom'); saveToken(null); this.room = null; this.sim = null; this.re = null; this.rs = null; this.view = 'menu';
@@ -333,7 +337,7 @@ export class Online {
     }
     this.meLine.textContent = this.meText();
     const n = r.players.length;
-    this.status.textContent = n < 2 ? (r.kind === 'main' ? 'Waiting for someone to play with...' : 'Waiting for friends to join (you need 2 or more)...') : r.startsIn !== undefined ? `Starting soon (${n} players)...` : 'Get ready...';
+    this.status.textContent = n < 2 ? (r.kind === 'main' ? 'Get ready...' : 'Waiting for friends to join (you need 2 or more)...') : r.startsIn !== undefined ? `Starting soon (${n} players)...` : 'Get ready...';
     this.setBox.replaceChildren();
     const sz = r.settings.size, rd = r.settings.round, host = this.iAmHost && r.kind === 'private' && r.phase === 'lobby';
     if (r.kind === 'private') {
