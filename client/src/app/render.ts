@@ -220,11 +220,12 @@ export class Renderer {
     const crit = left <= 5 && left > 0;
     this.rrect(ax + 70, 34, 270, 76, 16); c.fillStyle = 'rgba(0,0,0,0.7)'; c.fill();
     this.text(`ROUND ${round}/5`, ax + 90, 72, 40, '#fff', 'left');
-    this.fitText(label + (muted ? ' MUTED' : ''), ax + 350 + (bw - 350 - 210) / 2, 72, 34, bw - 350 - 230, '#fff', 'center');
+    const mw = 150; // room for the round mute button in the top corner
+    this.fitText(label, ax + 350 + (bw - 350 - 210 - mw) / 2, 72, 34, bw - 350 - 230 - mw, '#fff', 'center');
     const sec = crit ? left.toFixed(1) : String(Math.ceil(left));
     const pulse = crit ? 1 + 0.14 * Math.pow(Math.max(0, 1 - (left % 1)), 3) : 1, w = 210;
-    this.rrect(ax + bw - w, 14, w, 118, 20); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
-    c.save(); c.translate(ax + bw - w / 2, 75); c.scale(pulse, pulse);
+    this.rrect(ax + bw - w - mw, 14, w, 118, 20); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
+    c.save(); c.translate(ax + bw - w / 2 - mw, 75); c.scale(pulse, pulse);
     this.text(sec, 0, 0, crit ? 84 : 96, crit ? '#ff3b3b' : '#fff', 'center', crit ? 34 : 0); c.restore();
     const n = active.length, rows = n > 3 ? 2 : 1, cols = Math.ceil(n / rows), y0 = ay + bh + 26, rowH = 118, colW = bw / cols;
     this.rrect(ax, y0 - 8, bw, rows * rowH + 6, 16); c.fillStyle = 'rgba(0,0,0,0.72)'; c.fill();

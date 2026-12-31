@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { Server, Socket } from 'socket.io';
-import { BANNERS, CHAT_MAX } from '../shared/protocol';
+import { BANNERS, CHAT_MAX, WIN_WINDOWS, WinWindow } from '../shared/protocol';
 import { ARENAS } from '../shared/engine/config';
 import { cleanChat, isFiniteNum, nameProblem } from './names';
 import { Conn, DEFAULT_TIMINGS, Rooms, Timings } from './rooms';
@@ -18,6 +18,7 @@ export interface ServerOptions {
   staticDir?: string | null; // built client (dist/client)
   classicDir?: string | null; // John's original public/ folder, served at /classic/
   basePath?: string; // sub-path the site lives under
+  ownerNames?: string[]; // not counted as guests in GET /online (default: env CC_OWNER_NAMES or Johnn,KingJohn)
 }
 export interface GameServer { port: number; io: Server; rooms: Rooms; store: Store; http: http.Server; close(): Promise<void> }
 
@@ -57,7 +58,8 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
     router.use((req, res, next) => { if (!req.path.startsWith('/classic')) res.setHeader('Content-Security-Policy', csp); next(); });
     router.use(express.static(staticDir, { index: 'index.html', setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); else if (/\/assets\//.test(p)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
   }
-  router.get('/online', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ playing: rooms.mainHumans() }); });
+  const owners = new Set((opts.ownerNames ?? (process.env.CC_OWNER_NAMES ?? 'Johnn,KingJohn').split(',')).map((n) => n.trim().toLowerCase()).filter(Boolean));
+  router.get('/online', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ playing: rooms.mainHumans(), guests: rooms.mainGuests(owners) }); });
   router.get('/healthz', (_req, res) => { res.type('text').send('ok'); });
   app.use(base, router);
   app.use('/', router);
@@ -72,6 +74,7 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
     const general = new Bucket(60, 60, 40); // every message of any kind
     let strikes = 0, lastStrike = Date.now();
     const nameBucket = new Bucket(3, 3, 0.5);
+    const breakBucket = new Bucket(3, 3, 0.3), winBucket = new Bucket(4, 4, 0.5);
 
     socket.use((_ev, next) => {
       if (general.take()) return next();
@@ -162,6 +165,15 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
     socket.on('chat', (d: unknown) => {
       if (!conn.room || !d || typeof d !== 'object') return;
       const m = cleanChat((d as { msg?: unknown }).msg, CHAT_MAX); if (m) conn.room.chat(conn.seat, m);
+    });
+    socket.on('break', (d: unknown) => {
+      if (typeof d !== 'boolean' || !conn.room || conn.seat < 0 || !breakBucket.take()) return;
+      conn.room.setBreak(conn.seat, d);
+    });
+    socket.on('recentWinners', async (d: unknown) => {
+      const w = d && typeof d === 'object' ? (d as { window?: unknown }).window : null;
+      if (typeof w !== 'string' || !(WIN_WINDOWS as readonly string[]).includes(w) || !winBucket.take()) return;
+      try { socket.emit('recentWinners', { window: w, rows: await rooms.recentWinners(w as WinWindow) }); } catch { /* ignore */ }
     });
     socket.on('requestTopPlayers', async () => { try { socket.emit('sentTopPlayers', { topPlayers: await store.top(), force: true }); } catch { /* ignore */ } });
     socket.on('requestHighScores', () => { void sendScores(socket); });

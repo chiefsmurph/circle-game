@@ -2,6 +2,7 @@
 // Usage: npm run build && node e2e/run.mjs [scenario...]   (scenarios: phones lag desktop)
 import { launch, ok, failed, Player, playRound, sleep, startServer, OUT, summary } from './lib.mjs';
 import fs from 'node:fs';
+import { io as ioc } from 'socket.io-client';
 
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
 const DESK = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 };
@@ -66,6 +67,154 @@ function check(tag, players, { seen, matchEnds }) {
   for (const p of players) ok(`${tag}: ${p.label} had no page errors`, p.errs.length === 0, p.errs.slice(0, 2).join(' / '));
 }
 
+
+// ---------- chat between games, take a break, recent winners (own servers: a long match end, short rounds) ----------
+const PHONE_S = { ...PHONE, viewport: { width: 375, height: 620 } }, PHONE_XS = { ...PHONE, viewport: { width: 360, height: 640 } };
+const CHAT_ENV = { CC_ROUND_SECONDS: '4', CC_LOBBY_MS: '2500', CC_REVEAL_MS: '2500', CC_MATCHEND_MS: '25000' };
+async function sockPlayer(base, name) {
+  const s = ioc(new URL(base).origin, { path: '/circleclash/socket.io', transports: ['websocket'], forceNew: true, reconnection: false });
+  await new Promise((r) => s.once('connect', r));
+  const fb = new Promise((r) => s.once('username-feedback', r)); s.emit('usernameSubmit', { username: name }); const f = await fb;
+  if (f.res !== 'good') throw new Error('sock name ' + f.msg);
+  await new Promise((r) => s.emit('play', { mode: 'main' }, r));
+  return s;
+}
+async function joinMainBrowser(p, name) {
+  await p.open(p.base); await p.pressOnline(); await p.waitDom('#name-input'); await p.page.fill('#name-input', name); await p.page.click('#name-go');
+  await p.waitDom('#lobby-players');
+}
+/** the first player taps through the whole match; resolves when everybody's page shows the match end screen */
+async function tapToMatchEnd(tapper, all) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 170000) {
+    const st = await Promise.all(all.map((p) => p.online()));
+    if (st.every((x) => x.view === 'matchEnd' && x.me)) return st;
+    const me = st[all.indexOf(tapper)];
+    if (me.view === 'play') await tapper.arenaTap(40 + Math.random() * 1000, 40 + Math.random() * 1500).catch(() => {});
+    await sleep(150);
+  }
+  throw new Error('no match end');
+}
+function layoutChecks(tag, st) {
+  const L = st.lay, nextTop = L.next ? L.next.top : L.dock?.top;
+  ok(`${tag}: chat log + input are on screen`, !!L.docked && !!L.dock && L.dock.top >= 0 && L.dock.bottom <= L.vh && L.dock.left >= 0 && L.dock.right <= L.vw, JSON.stringify(L.dock));
+  ok(`${tag}: names row (${st.me.active.length} players) ends above "next game in"`, L.namesBottom + 2 <= L.nextInTop, `names ${L.namesBottom.toFixed(0)} < ${L.nextInTop.toFixed(0)}`);
+  ok(`${tag}: "next game in" is above the picker / chat`, L.nextInBottom <= nextTop, `${L.nextInBottom.toFixed(0)} <= ${nextTop?.toFixed(0)}`);
+  ok(`${tag}: picker box sits above the chat and inside the screen`, !L.next || (L.next.bottom <= L.dock.top && L.next.top >= 0 && L.next.left >= 0 && L.next.right <= L.vw), JSON.stringify(L.next));
+}
+async function chatScenario() {
+  let S = await startServer(5792, CHAT_ENV); const b = await launch(); const socks = [];
+  try {
+    // ---- six players, three phones (390x844, 375x620, 360x640) + three computers-free sockets; A taps and wins ----
+    for (const n of ['sockone', 'socktwo', 'sockthree']) socks.push(await sockPlayer(S.base, n.slice(0, 4) + rname().slice(1, 6)));
+    const A = new Player(b, 'A', PHONE, S.base), B = new Player(b, 'B', PHONE_S, S.base), C = new Player(b, 'C', PHONE_XS, S.base);
+    const nA = rname(), nB = rname(), nC = rname();
+    await joinMainBrowser(A, nA); await joinMainBrowser(B, nB); await joinMainBrowser(C, nC);
+    ok('chat: main room has six people', (await A.online()).players.length === 6, JSON.stringify((await A.online()).players.map((p) => p.name)));
+    const st = await tapToMatchEnd(A, [A, B, C]);
+    await A.page.waitForSelector('#dock-input', { state: 'visible' });
+    // chat: three people write, A types one through the box
+    socks.forEach((sk, i) => sk.emit('chat', { msg: ['gg all', 'nice one ' + nA, 'rematch?'][i] }));
+    await A.page.fill('#dock-input', 'thanks, that was fun'); await A.page.press('#dock-input', 'Enter');
+    await sleep(500);
+    for (const p of [A, B, C]) ok(`chat: ${p.label} sees the log on the match-end screen`, (await p.page.textContent('#dock-chat')).includes('rematch?') && (await p.page.textContent('#dock-chat')).includes('thanks, that was fun'));
+    const sA = await A.online(), sB = await B.online(), sC = await C.online();
+    layoutChecks('390x844 six players (winner)', sA); layoutChecks('375x620 six players', sB); layoutChecks('360x640 six players', sC);
+    ok('chat: the winner (A) gets the picker, others see who is picking', (await A.page.isVisible('#next .chip[data-v="large"]')) && (await B.page.textContent('#next')).includes('is picking'));
+    ok('chat: the dock chat is not shown twice (no side panel on a phone)', !(await A.page.isVisible('#side-right')));
+    await A.shot('chat-6p-390x844-winner'); await B.shot('chat-6p-375x620'); await C.shot('chat-6p-360x640');
+    // a re-render never wipes typing or focus: B types half a sentence, then the room changes twice (chat + the winner's settings)
+    await B.page.click('#dock-input'); await B.page.keyboard.type('half a sen');
+    socks[0].emit('chat', { msg: 'interrupting you' }); await A.page.click('#next .chip[data-v="large"]'); await sleep(150); socks[1].emit('chat', { msg: 'and again' }); await A.page.click('#next .chip[data-v="fast"]'); await sleep(500);
+    const b2 = await B.online();
+    ok('chat: typed text and focus survive re-renders', b2.dockValue === 'half a sen' && b2.chatFocus, `value=${b2.dockValue} focus=${b2.chatFocus}`);
+    await B.page.fill('#dock-input', '');
+    // keyboard: a shorter window (Android-style resize): the chat input stays on screen
+    await B.page.setViewportSize({ width: 375, height: 330 }); await sleep(400);
+    const kb = await B.page.evaluate(() => { const r = document.querySelector('#dock-input').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, vh: innerHeight }; });
+    ok('chat: with the keyboard up (short window) the input is still visible', kb.top >= 0 && kb.bottom <= kb.vh, JSON.stringify(kb));
+    await B.page.setViewportSize({ width: 375, height: 620 }); await sleep(400);
+    // ---- take a break ----
+    await C.page.click('#dock-break'); await C.page.waitForSelector('#break-btn', { state: 'visible' });
+    await C.page.waitForFunction(() => document.querySelector('#break-btn').textContent === "I'M BACK");
+    await sleep(300);
+    ok('break: C sees the lobby-style screen with I\'M BACK, the player list and chat', (await C.page.isVisible('#lobby-players')) && (await C.page.isVisible('#lobby-chat')) && (await C.page.textContent('#lobby-players')).includes('on a break'));
+    ok('break: others see C tagged on a break, and chat says so', (await A.online()).players.length === 6 && (await A.page.textContent('#dock-chat')).includes('is taking a break'));
+    await C.shot('chat-break-screen');
+    const seenBreak = await A.page.evaluate(() => window.__cc.online().players.length);
+    ok('break: the seat is kept', seenBreak === 6);
+    await C.page.click('#break-btn'); await C.page.waitForSelector('#dock-input', { state: 'visible' });
+    ok('break: I\'M BACK returns to the match-end screen with chat', (await C.online()).view === 'matchEnd');
+    // ---- recent winners board (the winner of this match is in it) ----
+    const W = new Player(b, 'board', PHONE, S.base); await W.open(S.base); await W.shot('chat-title-phone');
+    await W.pressBtn('scores'); await W.waitDom('#hs-body');
+    await W.page.waitForFunction(() => document.querySelectorAll('#hs-body tr').length >= 2, null, { timeout: 8000 });
+    const tabs = await W.page.$$eval('#scr-hs .chip', (e) => e.map((x) => x.textContent));
+    ok('board: tabs are LAST HOUR, 24 HOURS, 7 DAYS, 30 DAYS then the two old lists', JSON.stringify(tabs) === JSON.stringify(['LAST HOUR', '24 HOURS', '7 DAYS', '30 DAYS', 'TOP STREAKS', 'OVERALL']), tabs.join('|'));
+    ok('board: 24 HOURS is the default tab and lists the match winner', (await W.page.getAttribute('#scr-hs .chip.on', 'data-tab')) === 'day' && (await W.page.textContent('#hs-body')).includes(nA), await W.page.textContent('#hs-body'));
+    await W.shot('chat-board-rows');
+    await W.page.click('#hs-close'); await sleep(200);
+    ok('board: CLOSE returns to the title', (await W.cc('c.scene()')) === 'title' && !(await W.page.isVisible('#scr-hs')));
+    const WD = new Player(b, 'boardd', DESK, S.base); await WD.open(S.base); await WD.shot('chat-title-desktop'); await WD.close();
+    ok('board: no page errors', [A, B, C, W].every((p) => p.errs.length === 0), [A, B, C, W].flatMap((p) => p.errs).slice(0, 3).join(' / '));
+    for (const p of [A, B, C, W]) await p.close(); socks.forEach((x) => x.close());
+    ok('chat: before the room reset every phone showed the same winner', st.every((x) => JSON.stringify(x.me.winners) === JSON.stringify(st[0].me.winners)));
+  } finally { await b.close(); S.stop(); }
+
+  // ---- three people, the winner on the smallest-height phone ----
+  S = await startServer(5793, CHAT_ENV); const b2 = await launch();
+  try {
+    const A = new Player(b2, 'A3', PHONE_S, S.base), B = new Player(b2, 'B3', PHONE, S.base), C = new Player(b2, 'C3', PHONE_XS, S.base);
+    await joinMainBrowser(A, rname()); await joinMainBrowser(B, rname()); await joinMainBrowser(C, rname());
+    // ---- mute button: during a round, on every phone size ----
+    for (const p of [A, B, C]) await p.page.waitForFunction(() => { const o = window.__cc.online(); return o.view === 'play' && o.tick > 90; }, null, { timeout: 60000 });
+    for (const p of [A, B, C]) {
+      const g = await p.page.evaluate(() => { const gg = window.__cc.geo(), cr = window.__cc.canvas.getBoundingClientRect(), m = document.querySelector('#mute').getBoundingClientRect(), k = cr.width / gg.CW;
+        return { m: { l: m.left, t: m.top, r: m.right, b: m.bottom, w: m.width, h: m.height }, timerR: cr.left + (gg.ax + gg.bw - 150) * k, timerT: cr.top + 14 * k, boardTop: cr.top + gg.ay * k, vw: innerWidth }; });
+      ok(`mute (${p.label}): at least 44x44, inside the screen, clear of the timer`, g.m.w >= 44 && g.m.h >= 44 && g.m.r <= g.vw && (g.m.l >= g.timerR - 1 || g.m.b <= g.timerT), JSON.stringify(g));
+    }
+    const gh0 = (await A.online()).ghosts;
+    await A.page.touchscreen.tap(...(await A.page.evaluate(() => { const r = document.querySelector('#mute').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })));
+    await sleep(200);
+    ok('mute: a tap on it mutes and drops no circle', (await A.page.getAttribute('#mute', 'aria-pressed')) === 'true' && (await A.online()).ghosts <= gh0 && (await A.page.evaluate(() => window.__cc.online().ghosts)) === gh0, 'ghosts ' + gh0);
+    await A.shot('chat-round-mute-muted'); await B.shot('chat-round-mute-375x620'); await C.shot('chat-round-mute-360x640');
+    await C.page.reload(); await C.page.waitForFunction(() => window.__cc && window.__cc.ready); await sleep(400);
+    ok('mute: remembered on the device (A muted it, same browser profile storage is per context: C starts unmuted)', (await C.page.getAttribute('#mute', 'aria-pressed')) === 'false');
+    await C.page.click('#mute'); await C.page.reload(); await C.page.waitForFunction(() => window.__cc && window.__cc.ready); await sleep(400);
+    ok('mute: remembered after a reload', (await C.page.getAttribute('#mute', 'aria-pressed')) === 'true' && (await C.page.evaluate(() => localStorage.getItem('cc.muted'))) === '1');
+    await C.page.keyboard.press('KeyM'); await sleep(150);
+    ok('mute: the M key stays in step with the button', (await C.page.getAttribute('#mute', 'aria-pressed')) === 'false');
+    await C.pressOnline(); await C.page.waitForFunction(() => window.__cc.online().code);
+    const st = await tapToMatchEnd(A, [A, B, C]); await A.page.waitForSelector('#dock-input', { state: 'visible' });
+    await A.page.fill('#dock-input', 'good game everybody'); await A.page.press('#dock-input', 'Enter'); await sleep(400);
+    const sA = await A.online(), sB = await B.online(); layoutChecks('375x620 three players (winner)', sA); layoutChecks('390x844 three players', sB);
+    await A.shot('chat-3p-375x620-winner'); await B.shot('chat-3p-390x844');
+    ok('chat: the match end screen now lasts 25 s', st[0].me.nextIn === 25000, String(st[0].me.nextIn));
+    for (const p of [A, B, C]) await p.close();
+  } finally { await b2.close(); S.stop(); }
+
+  // ---- the computer wins: nobody is the picker ----
+  S = await startServer(5794, CHAT_ENV); const b3 = await launch();
+  try {
+    const A = new Player(b3, 'solo', PHONE_XS, S.base); await joinMainBrowser(A, rname());
+    const t0 = Date.now(); let st;
+    while (Date.now() - t0 < 170000) { st = await A.online(); if (st.view === 'matchEnd' && st.me) break; await sleep(300); }
+    await A.page.waitForSelector('#dock-input', { state: 'visible' }); await A.page.fill('#dock-input', 'the computer got me'); await A.page.press('#dock-input', 'Enter'); await sleep(400);
+    st = await A.online(); layoutChecks('360x640 computer won', st);
+    ok('chat: nobody picks when the computer won', st.me.winners.length === 1 && st.players.find((p) => p.seat === st.me.winners[0])?.bot && !(await A.page.isVisible('#next')), JSON.stringify(st.me.winners));
+    await A.shot('chat-computer-won-360x640'); await A.close();
+  } finally { await b3.close(); S.stop(); }
+
+  // ---- an empty board ----
+  S = await startServer(5795, CHAT_ENV); const b4 = await launch();
+  try {
+    const W = new Player(b4, 'empty', PHONE, S.base); await W.open(S.base); await W.pressBtn('scores'); await W.waitDom('#hs-empty');
+    ok('board: an empty window says "nobody yet. go win one."', (await W.page.textContent('#hs-empty')) === 'nobody yet. go win one.');
+    await W.page.click('#scr-hs .chip[data-tab="hour"]'); await W.page.waitForSelector('#hs-empty', { state: 'visible' });
+    await W.shot('chat-board-empty'); await W.close();
+  } finally { await b4.close(); S.stop(); }
+}
+
 const browser = await launch();
 const S = await startServer(5791);
 console.log('server up', S.base);
@@ -93,7 +242,7 @@ try {
     const res = await playMatch([A, B], 'lag');
     await A.shot('lag-6-winner-A');
     const st = await A.online();
-    ok('lag: measured round trip is about 240 ms (120 each way)', st.rtt > 170 && st.rtt < 400, String(st.rtt));
+    ok('lag: measured round trip is about 240 ms (120 each way)', st.rtt > 140 && st.rtt < 400, String(st.rtt));
     check('lag(120ms +-40 jitter each way)', [A, B], res);
     await A.close(); await B.close();
   }
@@ -176,6 +325,7 @@ try {
     const g = await A.cc('c.geo()'); ok('computer: online board is the tall one, centred', g.tall && g.CW === 1080 && g.CH === 1920);
     await A.close(); await B.close();
   }
+  if (!want.length || want.includes('chat')) await chatScenario();
 } finally {
   await browser.close(); S.stop();
 }

@@ -10,16 +10,16 @@ import { createGame, Game, PlayerInput, step } from '../shared/engine/game';
 import { mulberry32 } from '../shared/engine/rng';
 import {
   BANNERS, BOT_NAMES, CHAT_MAX, DEFAULT_ROOM_SETTINGS, GRACE_MS, MAX_SEATS, MAX_TAP_QUEUE, MatchEnd, Phase, PlayerInfo, ROUND_CHOICES,
-  RoomSettings, RoomState, RoundEnd, RoundStart, SizeName, TapEvent,
+  RoomSettings, RoomState, RoundEnd, RoundStart, SizeName, TapEvent, WinRow, WinWindow,
 } from '../shared/protocol';
 import { dateLabel, Store } from './store';
 
 export interface Timings {
-  countMs: number; lobbyMs: number; revealMs: number; matchEndMs: number; botJoinMin: number; botJoinMax: number; graceMs: number;
+  countMs: number; lobbyMs: number; revealMs: number; matchEndMs: number; breakMs: number; winnersCacheMs: number; botJoinMin: number; botJoinMax: number; graceMs: number;
   /** tests only: shorten rounds (seconds) regardless of the room setting */
   roundSecondsOverride?: number;
 }
-export const DEFAULT_TIMINGS: Timings = { countMs: 3000, lobbyMs: 6000, revealMs: 6500, matchEndMs: 12000, botJoinMin: 400, botJoinMax: 2900, graceMs: GRACE_MS };
+export const DEFAULT_TIMINGS: Timings = { countMs: 3000, lobbyMs: 6000, revealMs: 6500, matchEndMs: 25000, breakMs: 600_000, winnersCacheMs: 5000, botJoinMin: 400, botJoinMax: 2900, graceMs: GRACE_MS };
 
 export interface Streak { cur: { games: number; points: number }; top: { games: number; points: number } }
 export interface Ctx { io: Server; store: Store; timings: Timings; rooms: Rooms }
@@ -30,7 +30,7 @@ export interface Conn {
 }
 export interface Seat {
   seat: number; name: string; bot: Bot | null; botLeaving: boolean; conn: Conn | null; token: string; username: string | null;
-  grace: NodeJS.Timeout | null; left: boolean; inRound: boolean;
+  grace: NodeJS.Timeout | null; left: boolean; inRound: boolean; onBreak: boolean; breakAt: number; breakTimer: NodeJS.Timeout | null;
   queue: { x: number; y: number; n: number }[]; held: boolean; tokens: number; refilled: number;
 }
 
@@ -75,7 +75,13 @@ export class Room {
   seatList() { return this.seats.filter((s): s is Seat => !!s); }
   present() { return this.seatList().filter((s) => !s.left); }
   humans() { return this.present().filter((s) => !s.bot); }
-  connectedHumans() { return this.humans().filter((s) => s.conn); }
+  /** humans who are not on a break: they are the ones who count for the computer rule and for starting rounds */
+  activeHumans() { return this.humans().filter((s) => !s.onBreak); }
+  connectedHumans() { return this.activeHumans().filter((s) => s.conn); }
+  /** everybody who would be in the next round */
+  playable() { return this.present().filter((s) => !s.onBreak); }
+  /** main room: a seat that has been on break past the limit (it is released when somebody needs the place) */
+  staleBreak(): Seat | undefined { return this.kind === 'main' ? this.seatList().find((s) => s.onBreak && !s.left && Date.now() - s.breakAt >= this.T.breakMs) : undefined; }
   bots() { return this.present().filter((s) => s.bot); }
   free() { return this.seats.findIndex((s) => !s); }
   isFull() { return this.free() < 0; }
@@ -90,9 +96,10 @@ export class Room {
     // a main room keeps one seat for humans: a lone bot gives its place away
     let i = this.free();
     if (i < 0 && this.kind === 'main') { const b = this.bots()[0]; if (b) { this.removeSeat(b.seat, true); i = this.free(); } }
+    if (i < 0 && this.kind === 'main') { const b = this.staleBreak(); if (b) { this.kickBreak(b); i = this.free(); } }
     if (i < 0) return { ok: false, error: 'room is full' };
     const token = rid(12);
-    const s: Seat = { seat: i, name: conn.username ?? 'player', bot: null, botLeaving: false, conn, token, username: conn.username, grace: null, left: false, inRound: false, queue: [], held: false, tokens: TAP_BURST, refilled: Date.now() };
+    const s: Seat = { seat: i, name: conn.username ?? 'player', bot: null, botLeaving: false, conn, token, username: conn.username, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], held: false, tokens: TAP_BURST, refilled: Date.now() };
     this.seats[i] = s; conn.room = this; conn.seat = i; conn.token = token;
     conn.socket.join(this.chan);
     if (this.hostSeat < 0 && this.kind === 'private') this.hostSeat = i;
@@ -123,13 +130,14 @@ export class Room {
     this.afterMembership(false);
   }
   /** player chose to leave (or grace ran out) */
-  leaveSeat(seat: number) {
+  leaveSeat(seat: number, force = false) {
     const s = this.seats[seat]; if (!s) return;
     if (s.grace) { clearTimeout(s.grace); s.grace = null; }
+    if (s.breakTimer) { clearTimeout(s.breakTimer); s.breakTimer = null; }
     if (s.conn) { s.conn.socket.leave(this.chan); s.conn.room = null; s.conn.seat = -1; s.conn.token = null; s.conn = null; }
     this.rooms.unregister(s.token);
     if (!s.bot) this.note(`${s.name} just left.`);
-    if (this.phase === 'play' || this.phase === 'count') { s.left = true; s.queue.length = 0; } // stays in this round's picture, gone after it
+    if (!force && (this.phase === 'play' || this.phase === 'count')) { s.left = true; s.queue.length = 0; } // stays in this round's picture, gone after it
     else this.seats[seat] = null;
     if (this.winnerSeat === seat) this.winnerSeat = -1;
     if (this.hostSeat === seat) { const h = this.humans()[0]; this.hostSeat = h ? h.seat : -1; }
@@ -147,7 +155,8 @@ export class Room {
     if (this.closed) return;
     this.syncBots();
     const present = this.present();
-    if (this.phase !== 'lobby' && (present.length < 2 || this.connectedHumans().length < 1)) { this.abort(); }
+    const live = this.phase === 'count' || this.phase === 'play' || this.phase === 'reveal';
+    if (this.phase !== 'lobby' && (present.length < 2 || this.connectedHumans().length < 1 || (live && this.playable().length < 2))) { this.abort(); }
     else if (this.phase === 'lobby') this.evaluate(joined);
     this.broadcastState();
     this.rooms.cleanup(this);
@@ -156,14 +165,14 @@ export class Room {
   // ---------- bots (main room: one bot with one or two humans, none from three up; private: host adds) ----------
   private syncBots() {
     if (this.kind !== 'main') return;
-    const humans = this.humans().length, bots = this.bots();
+    const all = this.humans().length, humans = this.activeHumans().length, bots = this.bots(); // people on a break do not count for the computer rule
     const crowd = humans > MAIN_BOT_MAX_HUMANS && bots.length > 0;
     if (crowd) for (const b of bots) this.removeSeat(b.seat);
     // new faces, new match: somebody joined a lone human who was playing the computer, or the computer just stepped out
     if (crowd || (humans === 2 && this.lastHumans === 1)) { if (this.phase === 'play' || this.phase === 'count') this.resetAfter = true; else this.resetMatch(); }
     this.lastHumans = humans;
-    if (humans === 0) { this.settings = { ...DEFAULT_ROOM_SETTINGS }; for (const b of this.bots()) this.removeSeat(b.seat, true); this.cancelBotTimer(); return; }
-    const wanted = () => { const h = this.humans().length; return h >= 1 && h <= MAIN_BOT_MAX_HUMANS && this.bots().length === 0; };
+    if (all === 0) { this.settings = { ...DEFAULT_ROOM_SETTINGS }; for (const b of this.bots()) this.removeSeat(b.seat, true); this.cancelBotTimer(); return; }
+    const wanted = () => { const h = this.activeHumans().length; return h >= 1 && h <= MAIN_BOT_MAX_HUMANS && this.bots().length === 0; };
     if (wanted() && !this.botTimer) {
       const d = this.T.botJoinMin + Math.floor(this.rng() * (this.T.botJoinMax - this.T.botJoinMin));
       this.botTimer = setTimeout(() => { this.botTimer = null; if (!this.closed && wanted()) this.addBot(); }, d);
@@ -174,10 +183,32 @@ export class Room {
     const i = this.free(); if (i < 0) return false;
     const name = BOT_NAMES.find((n) => !BOTS_IN_USE.has(n)); if (!name) return false;
     BOTS_IN_USE.add(name);
-    this.seats[i] = { seat: i, name, bot: null, botLeaving: false, conn: null, token: rid(6), username: null, grace: null, left: false, inRound: false, queue: [], held: false, tokens: 0, refilled: 0 };
+    this.seats[i] = { seat: i, name, bot: null, botLeaving: false, conn: null, token: rid(6), username: null, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], held: false, tokens: 0, refilled: 0 };
     this.seats[i]!.bot = createBot(i, 'medium', this.rng, ARENA.w, ARENA.h);
     this.afterMembership(true);
     return true;
+  }
+
+  // ---------- take a break ----------
+  /** between games only (lobby or match end). The seat is kept; a person on a break is not put into rounds. */
+  setBreak(seat: number, on: boolean): boolean {
+    const s = this.seats[seat]; if (!s || s.bot || s.left || s.onBreak === on) return false;
+    if (on && this.phase !== 'lobby' && this.phase !== 'matchEnd') return false;
+    s.onBreak = on;
+    if (s.breakTimer) { clearTimeout(s.breakTimer); s.breakTimer = null; }
+    if (on) {
+      s.breakAt = Date.now();
+      if (this.kind === 'main') s.breakTimer = setTimeout(() => { s.breakTimer = null; if (this.seats[s.seat] === s && s.onBreak && this.isFull() && this.bots().length === 0) this.kickBreak(s); }, this.T.breakMs);
+      if (this.winnerSeat === seat) this.winnerSeat = -1; // the match winner who goes on a break loses the pick
+      this.note(`${s.name} is taking a break.`);
+    } else this.note(`${s.name} is back.`);
+    this.afterMembership(!on);
+    return true;
+  }
+  /** a long break in a full main room: the seat goes back to the room */
+  private kickBreak(s: Seat) {
+    s.conn?.socket.emit('kicked', { reason: 'you were on a break for too long' });
+    this.leaveSeat(s.seat, true);
   }
 
   // ---------- settings ----------
@@ -195,7 +226,7 @@ export class Room {
   }
 
   // ---------- lobby / rounds ----------
-  private canStart() { return this.present().length >= 2 && this.connectedHumans().length >= 1; }
+  private canStart() { return this.playable().length >= 2 && this.connectedHumans().length >= 1; }
   private evaluate(joined: boolean) {
     if (this.phase !== 'lobby') return;
     if (!this.canStart()) { if (this.startTimer) { clearTimeout(this.startTimer); this.startTimer = null; this.startsAt = 0; } return; }
@@ -224,7 +255,7 @@ export class Room {
     for (const s of this.seatList()) { if (s.botLeaving) { BOTS_IN_USE.delete(s.name); this.seats[s.seat] = null; } }
     if (this.resetAfter) { this.resetMatch(); this.resetAfter = false; }
     if (this.roundsPlayed === 0) { this.wins.fill(0); this.totals.fill(0); }
-    const part = this.present();
+    const part = this.playable();
     this.active = part.map((s) => s.seat).sort((a, b) => a - b);
     for (const s of this.seatList()) { s.inRound = this.active.includes(s.seat); s.queue.length = 0; s.held = false; }
     this.roundNo = this.roundsPlayed + 1;
@@ -335,7 +366,7 @@ export class Room {
       if (s.left) this.seats[s.seat] = null;
       else if (s.botLeaving) { BOTS_IN_USE.delete(s.name); this.seats[s.seat] = null; }
     }
-    if (this.present().length < 2 || this.connectedHumans().length < 1) { this.abort(); this.broadcastState(); this.rooms.cleanup(this); return; }
+    if (this.playable().length < 2 || this.connectedHumans().length < 1) { this.abort(); this.broadcastState(); this.rooms.cleanup(this); return; }
     if (this.resetAfter) { this.resetMatch(); this.resetAfter = false; matchOver = false; }
     if (matchOver) {
       const act = this.active, bw = Math.max(...act.map((i) => this.wins[i]));
@@ -346,6 +377,8 @@ export class Room {
         names: this.names(), active: [...act], nextIn: this.T.matchEndMs,
       };
       this.winnerSeat = cand.length === 1 && !this.seats[cand[0]]?.bot ? cand[0] : -1;
+      const ws = cand.length === 1 ? this.seats[cand[0]] : null;
+      if (this.kind === 'main' && ws && !ws.bot && ws.username) this.rooms.recordWin(ws.username); // outright human wins in main rooms only
       this.phase = 'matchEnd'; this.io.to(this.chan).emit('matchEnd', msg); this.broadcastState();
       this.timer = setTimeout(() => { this.timer = null; this.resetMatch(); this.phase = 'lobby'; this.broadcastState(); if (this.canStart()) this.scheduleStart(1500); }, this.T.matchEndMs);
     } else this.beginRound();
@@ -386,7 +419,7 @@ export class Room {
   stateFor(conn: Conn | null): RoomState {
     const players: PlayerInfo[] = this.present().map((s) => ({
       seat: s.seat, name: s.name, bot: !!s.bot, connected: !!s.bot || !!s.conn, wins: this.wins[s.seat], host: s.seat === this.hostSeat,
-      watching: (this.phase === 'play' || this.phase === 'count' || this.phase === 'reveal') && !s.inRound, score: s.conn?.score,
+      watching: (this.phase === 'play' || this.phase === 'count' || this.phase === 'reveal') && !s.inRound && !s.onBreak, onBreak: s.onBreak || undefined, score: s.conn?.score,
     }));
     return {
       code: this.code, kind: this.kind, phase: this.phase, you: conn ? conn.seat : -1, settings: { ...this.settings }, players, max: MAX_SEATS,
@@ -410,7 +443,7 @@ export class Room {
 
   close() {
     this.closed = true; this.clearTimers(); this.cancelBotTimer();
-    for (const s of this.seatList()) { if (s.grace) clearTimeout(s.grace); if (s.bot) BOTS_IN_USE.delete(s.name); this.rooms.unregister(s.token); }
+    for (const s of this.seatList()) { if (s.grace) clearTimeout(s.grace); if (s.breakTimer) clearTimeout(s.breakTimer); if (s.bot) BOTS_IN_USE.delete(s.name); this.rooms.unregister(s.token); }
   }
 }
 
@@ -439,11 +472,13 @@ export class Rooms {
   private newMain(): Room { const r = new Room(this.c, 'main-' + ++this.mainCount, 'main'); this.byCode.set(r.code, r); return r; }
   /** the room everybody lands in: the first main room with a free seat; a new one opens automatically when all are full */
   mainRoom(): Room {
-    for (const r of this.byCode.values()) if (r.kind === 'main' && (!r.isFull() || (r.bots().length > 0 && r.humans().length < MAX_SEATS))) return r;
+    for (const r of this.byCode.values()) if (r.kind === 'main' && (!r.isFull() || (r.bots().length > 0 && r.humans().length < MAX_SEATS) || r.staleBreak())) return r;
     return this.newMain();
   }
   /** people (not computers) in the main rooms right now, for the title screen */
   mainHumans(): number { let n = 0; for (const r of this.byCode.values()) if (r.kind === 'main') n += r.connectedHumans().length; return n; }
+  /** connected people in main rooms whose name is not an owner's (never returns names) */
+  mainGuests(owners: Set<string>): number { let n = 0; for (const r of this.byCode.values()) if (r.kind === 'main') n += r.connectedHumans().filter((s) => !owners.has((s.username ?? '').toLowerCase())).length; return n; }
   createPrivate(): Room {
     let code = ''; do { code = randomBytes(5).toString('base64url').replace(/[-_]/g, 'x').slice(0, 7).toLowerCase(); } while (this.byCode.has(code));
     const r = new Room(this.c, code, 'private'); this.byCode.set(code, r); return r;
@@ -454,6 +489,19 @@ export class Rooms {
   cleanup(room: Room) {
     if (!room.isEmpty()) return;
     if (room.kind === 'private' || (room.code !== 'main-1' && room.kind === 'main')) { room.close(); this.byCode.delete(room.code); }
+  }
+
+  // ---------- recent winners (cached a few seconds so the board cannot be used to hammer the database) ----------
+  winCache = new Map<WinWindow, { at: number; p: Promise<WinRow[]> }>();
+  recentWinners(win: WinWindow): Promise<WinRow[]> {
+    const now = Date.now(), hit = this.winCache.get(win);
+    if (hit && now - hit.at < this.c.timings.winnersCacheMs) return hit.p;
+    const p = this.c.store.recentWinners(win).catch(() => [] as WinRow[]);
+    this.winCache.set(win, { at: now, p }); return p;
+  }
+  recordWin(username: string) {
+    const done = () => this.winCache.clear();
+    this.c.store.recordWin(username).then(done, (e: Error) => { console.error('could not record a win:', e.message); });
   }
 
   // ---------- streaks + high scores (server-side now; the browser can no longer submit them) ----------

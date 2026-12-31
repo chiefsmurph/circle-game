@@ -26,7 +26,7 @@ npm start              # http://localhost:5000/circleclash/   (also at /)
 ```
 No database needed: without `config.js` / `DATABASE_URL` the score list lives in memory. For Postgres copy `config.example.js` to
 `config.js` (gitignored) or set `DATABASE_URL` (+ `PGSSL=1`). The existing `highscores` table is used as it is; the server only runs
-`CREATE TABLE IF NOT EXISTS` and parameterised SELECT/INSERT/UPDATE.
+`CREATE TABLE IF NOT EXISTS` and parameterised SELECT/INSERT/UPDATE. One new table, `matchwins` (id, username, won_at timestamptz) + an index on `won_at`, holds the recent winners; nothing is ever deleted. If it cannot be created the game logs one line and runs on Postgres with an empty winners board.
 
 Tests: `npm test` (engine, replay, server: 2 and 6 clients, malformed/flooding/cheating, reconnect, bots, private isolation).
 Browser tests (headless, muted, never a visible window): `npm run build && npm run test:e2e` (screenshots land in `e2e-out/`).
@@ -36,6 +36,9 @@ Browser tests (headless, muted, never a visible window): `npm run build && npm r
 - Main room: starts at medium circles, medium speed, 15 s rounds. After a match the human who won picks size, speed (its own setting, not tied to size) and time (10/15/20 s) for the next one; it goes back to medium when the room empties. A computer plays along with one or two humans and leaves when a third human arrives. While anybody is in there, the title's PLAY button says "N playing now" (`GET online`).
   Private room: no computer unless the host adds one; the host picks circle size and round time between games.
 - Rounds start by themselves with 2 or more players after 3-2-1-GO. First to 3 round wins (best of 5).
+- Match end lasts 25 s. On phones the match-end screen has the chat log, a 'say something' box and TAKE A BREAK under it (computers use the side panel). The mute button (round, top right of the title and online screens, remembered on the device) mirrors the M key.
+- Take a break (match end or main-room lobby; socket event `break`, strict boolean): the seat is kept, you see the lobby-style screen with the player list and chat, you are tagged 'on a break', not put into rounds, and I'M BACK puts you in the next one. Break people do not count for the computer rule or for starting rounds (computers alone never play) but do count for room emptiness. A winner who goes on break loses the pick. After 10 minutes a break seat in a full main room is released.
+- Recent winners (socket event `recentWinners`, window hour/day/week/month, cached 5 s): top 10 by matches won in the rolling window, ties by most recent win. A win is a human winning a match outright in a main room. Shown first on HIGH SCORES (default 24 HOURS), which is also a button on the title screen.
 - Joining mid-round: you watch, then play the next round. Lose the connection: you keep your seat for 20 s.
 - Names: 3 to 10 letters/numbers, remembered on the device, no password (the original handshake login underneath, same cookie).
 - Scores (the original rules, now computed by the server): winner `ceil(score * (1 + winByPerc*humans/2/100))`, everybody else

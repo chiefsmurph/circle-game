@@ -47,6 +47,22 @@ let kind: 'vs' | 'local' = 'vs';
 let onlineOn = false; // online games always use the tall board
 let online: Online;
 let R: Renderer, input: Input; const audio = new Audio_(), fx = new Fx();
+/** round mute button (phones have no M key): remembered on the device, in step with the M key */
+const muteBtn = document.createElement('button');
+(() => {
+  muteBtn.id = 'mute'; muteBtn.type = 'button'; muteBtn.hidden = true;
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '24'); svg.setAttribute('height', '24');
+  const mk = (tag: string, a: Record<string, string>) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.appendChild(e); return e; };
+  mk('path', { d: 'M3 9v6h4l5 4V5L7 9z', fill: 'currentColor' });
+  const waves = mk('path', { d: 'M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' });
+  const slash = mk('path', { d: 'M15 9l6 6M21 9l-6 6', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round' });
+  muteBtn.appendChild(svg);
+  const sync = () => { const m = audio.muted; waves.setAttribute('visibility', m ? 'hidden' : 'visible'); slash.setAttribute('visibility', m ? 'visible' : 'hidden'); muteBtn.classList.toggle('off', m); muteBtn.setAttribute('aria-pressed', String(m)); muteBtn.setAttribute('aria-label', m ? 'sound is off, tap to turn sound on' : 'sound is on, tap to mute'); };
+  audio.onMute.push(sync); sync();
+  muteBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  muteBtn.onclick = (e) => { e.stopPropagation(); audio.init(); audio.toggleMute(); };
+  document.getElementById('ui')!.appendChild(muteBtn);
+})();
 let seats: Source[] = [];
 let scene: Scene = 'title', sceneT = 0, time = 0;
 let players: Player[] = [], game: Game = createGame({ players: 2 }), match: Match = newMatch(2), back: Game;
@@ -159,16 +175,21 @@ async function askPlaying() {
   if (scene !== 'title' || document.hidden) return;
   try { const j = await (await fetch('online', { cache: 'no-store' })).json() as { playing?: unknown }; playingNow = typeof j.playing === 'number' && j.playing > 0 ? Math.floor(j.playing) : 0; } catch { playingNow = 0; }
 }
-type Btn = { id: 'online' | 'friend' | 'lo'; label: string; sub: string };
+type Btn = { id: 'online' | 'friend' | 'lo' | 'scores'; label: string; sub: string };
 function titleButtons(): Btn[] {
   const b: Btn[] = [{ id: 'online', label: 'PLAY', sub: playingNow > 0 ? `${playingNow} playing now` : 'one big room, jump right in' }, { id: 'friend', label: 'PLAY A FRIEND', sub: 'send them a link' }];
   if (!touchDev()) b.push({ id: 'lo', label: 'SAME SCREEN', sub: '2 to 8 friends, one computer' });
+  b.push({ id: 'scores', label: 'HIGH SCORES', sub: '' }); // smaller third button, no name needed
   return b;
 }
 function titleRects(): { btn: Btn; r: number[] }[] {
-  const bs = titleButtons(), k = bs.length;
-  if (!geo.tall) { const w = k === 3 ? 520 : 600, gap = 40, x0 = geo.CW / 2 - (k * w + (k - 1) * gap) / 2; return bs.map((btn, i) => ({ btn, r: [x0 + i * (w + gap), 700, w, 100] })); }
-  const h = k === 1 ? 200 : 170, y0 = 1010; return bs.map((btn, i) => ({ btn, r: [70, y0 + i * (h + 40), 940, h] }));
+  const all = titleButtons(), bs = all.filter((b) => b.id !== 'scores'), sc = all.find((b) => b.id === 'scores')!, k = bs.length;
+  if (!geo.tall) {
+    const w = k === 3 ? 520 : 600, gap = 40, x0 = geo.CW / 2 - (k * w + (k - 1) * gap) / 2;
+    return [...bs.map((btn, i) => ({ btn, r: [x0 + i * (w + gap), 650, w, 100] })), { btn: sc, r: [geo.CW / 2 - 170, 766, 340, 54] }];
+  }
+  const h = k === 1 ? 200 : k === 2 ? 170 : 140, gap = k === 3 ? 30 : 40, y0 = 1010;
+  return [...bs.map((btn, i) => ({ btn, r: [70, y0 + i * (h + gap), 940, h] })), { btn: sc, r: [250, y0 + k * (h + gap), 580, 100] }];
 }
 const goRect = () => (geo.tall ? [240, 1490, 600, 190] : [740, 760, 440, 100]);
 /** word-wrap onto lines of at most n characters */
@@ -180,6 +201,7 @@ function wrap(t: string, n: number): string[] {
 
 // ---------- update (fixed 60 Hz) ----------
 function update() {
+  muteBtn.hidden = !(scene === 'title' || scene === 'online');
   time += DT; sceneT += DT;
   input.poll(DT); fx.update(DT);
   if ((scene !== 'play' || game.mode !== 'classic') && scene !== 'online') input.flush();
@@ -192,7 +214,9 @@ function update() {
   switch (scene) {
     case 'title': {
       const T = titleRects(), tapped = (id: Btn['id']) => T.some((t) => t.btn.id === id && clicked(t.r[0], t.r[1], t.r[2], t.r[3])), key = (k: string) => input.keyEdges.includes(k);
-      if (tapped('friend') || key('Digit2')) startOnline('friend');
+      if (online.scoresOpen()) break; // the high scores list is on top of the title
+      if (tapped('scores') || (key('Digit4') && !touchDev())) { audio.ui(); online.openScores(); }
+      else if (tapped('friend') || key('Digit2')) startOnline('friend');
       else if (tapped('lo') || (key('Digit3') && !touchDev())) toLocal();
       else if (tapped('online') || key('Digit1') || key('Enter') || key('Space') || input.all().some((s) => s.pressed && s.id.startsWith('pad'))) startOnline('main');
       break;
@@ -302,15 +326,15 @@ function drawPointer() { if (!input.pointerSeen) return; const c = R.ctx; c.setT
 function drawTitle() {
   const T = titleRects(), touch = touchDev(), tall = geo.tall;
   R.logo(geo.CW / 2, tall ? 560 : 400, tall ? 1.6 : 1.0);
-  for (const { btn, r } of T) R.pill(r[0], r[1], r[2], r[3], btn.label, btn.id === 'online', hit(r[0], r[1], r[2], r[3]), tall ? 64 : 40, btn.sub);
+  for (const { btn, r } of T) R.pill(r[0], r[1], r[2], r[3], btn.label, btn.id === 'online', hit(r[0], r[1], r[2], r[3]), btn.id === 'scores' ? (tall ? 46 : 28) : tall ? 64 : 40, btn.sub);
   if (tall) {
-    const ly = T[T.length - 1].r[1] + T[T.length - 1].r[3] + 80;
+    const ly = T[T.length - 1].r[1] + T[T.length - 1].r[3] + (T.length > 3 ? 100 : 150);
     wrap('Tap to drop a circle. New circles cover old ones. Most area wins.', 36).forEach((l, i) => R.text(l, geo.CW / 2, ly + i * 58, 42, '#fff', 'center', 0, 700));
-    if (!touch) R.text('M mute   F fullscreen   Esc back', geo.CW / 2, ly + 215, 38, '#9a9a9a', 'center', 0, 400);
+    if (!touch) R.text('M mute   F fullscreen   Esc back', geo.CW / 2, ly + (T.length > 3 ? 150 : 215), 38, '#9a9a9a', 'center', 0, 400);
     return;
   }
-  R.text('Tap to drop a circle. New circles cover old ones. Most area wins.', geo.CW / 2, 855, 30, '#fff', 'center', 0, 700);
-  R.text('1 play     2 play a friend     3 same screen     M mute     F fullscreen     Esc back', geo.CW / 2, 906, 22, '#9a9a9a', 'center', 0, 400);
+  R.text('Tap to drop a circle. New circles cover old ones. Most area wins.', geo.CW / 2, 872, 30, '#fff', 'center', 0, 700);
+  R.text('1 play     2 play a friend     3 same screen     4 high scores     M mute     F fullscreen     Esc back', geo.CW / 2, 920, 22, '#9a9a9a', 'center', 0, 400);
 }
 
 function drawLobby() {

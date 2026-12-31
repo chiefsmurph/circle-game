@@ -5,7 +5,7 @@
 import { balloonEase, DT, MAX_ROUNDS, sizeRadius, TICK_RATE } from '../../../shared/engine/config';
 import { Game } from '../../../shared/engine/game';
 import { Sim } from './sim';
-import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES } from '../../../shared/protocol';
+import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES, WIN_WINDOWS, WinRow, WinWindow } from '../../../shared/protocol';
 import { Audio_ } from './audio';
 import { Fx } from './fx';
 import { geo, Input } from './input';
@@ -32,6 +32,8 @@ function btn(label: string, cls = '', sub = ''): HTMLButtonElement {
 interface Streak { cur: { games: number; points: number }; top: { games: number; points: number } }
 interface ScoreRow { username: string; dateset: string; games: number; points: number }
 interface TopRow { username: string; score: number }
+type HsTab = WinWindow | 'streaks' | 'overall';
+const WIN_LABEL: Record<WinWindow, [string, string]> = { hour: ['LAST HOUR', 'in the last hour'], day: ['24 HOURS', 'in the last 24 hours'], week: ['7 DAYS', 'in the last 7 days'], month: ['30 DAYS', 'in the last 30 days'] };
 interface Ghost { n: number; x: number; y: number; t0: number; seat: number }
 
 export class Online {
@@ -49,6 +51,9 @@ export class Online {
   lobbyTitle!: HTMLElement; botBtn!: HTMLButtonElement; leaveBtn!: HTMLButtonElement; nextBox!: HTMLElement; banEl!: HTMLElement; connEl!: HTMLElement; hsBody!: HTMLElement; hsSel!: HTMLSelectElement;
   sideL!: HTMLElement; sideR!: HTMLElement; sideChat!: HTMLElement; sideLink!: HTMLElement; sideInfo!: HTMLElement;
   sureTimer = 0;
+  breakBtn!: HTMLButtonElement; dock!: HTMLElement; dockLog!: HTMLElement; dockInput!: HTMLInputElement; dockBreak!: HTMLButtonElement; sideBreak!: HTMLButtonElement;
+  hsTab: HsTab = 'day'; hsTabs: HTMLButtonElement[] = []; hsNote!: HTMLElement; hsEmpty!: HTMLElement; hsTable!: HTMLElement; winners: Partial<Record<WinWindow, WinRow[]>> = {};
+  fromTitle = false; wide = false; meAt = 0; mdraw = { namesBottom: 0, nextIn: 0 }; mlay = { docked: false, nextInY: 0 };
 
   constructor(private env: OnlineEnv) { this.build(); }
   get seatNames() { return this.rs?.names ?? this.room?.players.reduce<string[]>((a, p) => { a[p.seat] = p.name; return a; }, []) ?? []; }
@@ -94,6 +99,7 @@ export class Online {
     this.shareBtn.onclick = () => void this.share();
     lc.appendChild(this.shareBox);
     this.status = el('p'); this.status.id = 'lobby-status'; lc.appendChild(this.status);
+    this.breakBtn = btn('TAKE A BREAK', 'ghost'); this.breakBtn.id = 'break-btn'; this.breakBtn.hidden = true; lc.appendChild(this.breakBtn); this.breakBtn.onclick = () => net.emit('break', !this.onBreak);
     this.meLine = el('p', 'dim'); this.meLine.id = 'me-line'; lc.appendChild(this.meLine);
     this.plist = el('div', 'plist'); this.plist.id = 'lobby-players'; lc.appendChild(this.plist);
     this.setBox = el('div', 'card'); this.setBox.style.margin = '0'; this.setBox.id = 'lobby-settings'; lc.appendChild(this.setBox);
@@ -105,11 +111,16 @@ export class Online {
     // --- high scores ---
     const h = this.screen('scr-hs'), hc = el('div', 'card'); h.appendChild(hc);
     hc.appendChild(el('h2', '', 'HIGH SCORES'));
-    this.hsSel = el('select'); for (const [v, t] of [['streaks', 'top streaks this week'], ['overall', 'top players overall']]) { const o = el('option', '', t); o.value = v; this.hsSel.appendChild(o); }
-    hc.appendChild(this.hsSel); hc.appendChild(el('p', 'dim', 'reset every Sunday night'));
-    const tbl = el('table'); this.hsBody = el('tbody'); tbl.appendChild(this.hsBody); hc.appendChild(tbl);
-    const hb = btn('CLOSE', 'ghost'); hc.appendChild(hb); hb.onclick = () => this.show(this.acct ? 'scr-choose' : 'scr-name');
-    this.hsSel.onchange = () => { if (this.hsSel.value === 'overall') net.emit('requestTopPlayers'); else this.renderScores(); };
+    const mkTab = (t: HsTab, label: string) => { const c = el('button', 'chip', label); c.type = 'button'; c.dataset.tab = t; c.onclick = () => this.setTab(t); this.hsTabs.push(c); return c; };
+    const row1 = el('div', 'chips tabs'), row2 = el('div', 'chips tabs'); row1.id = 'hs-tabs';
+    for (const w of WIN_WINDOWS) row1.appendChild(mkTab(w, WIN_LABEL[w][0]));
+    row2.append(mkTab('streaks', 'TOP STREAKS'), mkTab('overall', 'OVERALL'));
+    hc.append(row1, row2);
+    this.hsNote = el('p', 'dim'); this.hsNote.id = 'hs-note'; hc.appendChild(this.hsNote);
+    this.hsEmpty = el('p', '', 'nobody yet. go win one.'); this.hsEmpty.id = 'hs-empty'; this.hsEmpty.hidden = true; hc.appendChild(this.hsEmpty);
+    const tbl = el('table'); this.hsTable = tbl; this.hsBody = el('tbody'); this.hsBody.id = 'hs-body'; tbl.appendChild(this.hsBody); hc.appendChild(tbl);
+    const hb = btn('CLOSE', 'ghost'); hb.id = 'hs-close'; hc.appendChild(hb);
+    hb.onclick = () => { if (this.fromTitle) { this.fromTitle = false; this.show(null); } else this.show(this.acct ? 'scr-choose' : 'scr-name'); };
 
     // --- in-play bits ---
     this.leaveBtn = el('button', '', '\u00d7'); this.leaveBtn.id = 'leave'; this.leaveBtn.hidden = true; this.leaveBtn.setAttribute('aria-label', 'leave game'); this.ui.appendChild(this.leaveBtn);
@@ -118,6 +129,15 @@ export class Online {
       this.leaveBtn.classList.add('sure'); this.leaveBtn.textContent = 'leave?'; clearTimeout(this.sureTimer);
       this.sureTimer = window.setTimeout(() => { this.leaveBtn.classList.remove('sure'); this.leaveBtn.textContent = '\u00d7'; }, 2500);
     };
+    // chat + break under the match-end screen on phones (computers have the side panel). Built once, never rebuilt, so typing and focus survive every refresh.
+    this.dock = el('div'); this.dock.id = 'mdock'; this.dock.hidden = true; this.ui.appendChild(this.dock);
+    this.dockLog = el('div', 'chat'); this.dockLog.id = 'dock-chat';
+    const drow = el('div', 'row'); this.dockInput = el('input'); this.dockInput.type = 'text'; this.dockInput.maxLength = 200; this.dockInput.placeholder = 'say something'; this.dockInput.id = 'dock-input'; this.dockInput.autocomplete = 'off';
+    this.dockInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.sendChat(this.dockInput); });
+    this.dockBreak = btn('TAKE A BREAK', 'ghost'); this.dockBreak.id = 'dock-break'; this.dockBreak.onclick = () => net.emit('break', true);
+    drow.append(this.dockInput, this.dockBreak); this.dock.append(this.dockLog, drow);
+    const relayout = () => { if (this.active && this.room) this.refreshUi(); };
+    addEventListener('resize', relayout); window.visualViewport?.addEventListener('resize', relayout); window.visualViewport?.addEventListener('scroll', relayout);
     this.nextBox = el('div'); this.nextBox.id = 'next'; this.nextBox.hidden = true; this.ui.appendChild(this.nextBox);
     this.banEl = el('div'); this.banEl.id = 'banner'; this.ui.appendChild(this.banEl);
     this.connEl = el('div', '', 'reconnecting...'); this.connEl.id = 'conn'; this.connEl.hidden = true; this.ui.appendChild(this.connEl);
@@ -127,7 +147,8 @@ export class Online {
     this.sideInfo = el('p', 'dim'); this.sideLink = el('div', 'linkbox');
     this.sideChat = el('div', 'chat'); const sci = el('input'); sci.type = 'text'; sci.maxLength = 200; sci.placeholder = 'say something'; sci.style.fontSize = '17px';
     sci.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.sendChat(sci); });
-    this.sideR.append(this.sideInfo, this.sideLink, this.sideChat, sci);
+    this.sideBreak = btn('TAKE A BREAK', 'ghost'); this.sideBreak.id = 'side-break'; this.sideBreak.hidden = true; this.sideBreak.onclick = () => net.emit('break', true);
+    this.sideR.append(this.sideInfo, this.sideLink, this.sideChat, sci, this.sideBreak);
   }
   private want: 'main' | 'friend' | 'code' | null = null;
   nameMsg2!: HTMLElement; meLine!: HTMLElement; reEvents: TapEvent[] = []; simCountsAtEnd: number[] = [];
@@ -207,11 +228,30 @@ export class Online {
     const old = this.shareBtn.textContent; this.shareBtn.textContent = 'COPIED!'; setTimeout(() => { this.shareBtn.textContent = old; }, 1600);
   }
   private sendChat(inp: HTMLInputElement) { const m = inp.value.trim(); if (m) { net.emit('chat', { msg: m }); inp.value = ''; } }
-  private showScores() { this.show('scr-hs'); net.emit('requestHighScores'); this.hsSel.value = 'streaks'; this.renderScores(); }
+  private showScores() { this.show('scr-hs'); net.emit('requestHighScores'); this.setTab('day'); }
+  /** the title's HIGH SCORES button: no name needed, no room joined */
+  openScores() {
+    this.fromTitle = true;
+    if (!this.started) { this.started = true; net.start(); this.wire(); } else if (!net.connected) net.socket.connect();
+    this.showScores();
+  }
+  scoresOpen() { return this.fromTitle; }
+  private setTab(t: HsTab) {
+    this.hsTab = t;
+    if ((WIN_WINDOWS as readonly string[]).includes(t)) net.emit('recentWinners', { window: t }); else if (t === 'overall') net.emit('requestTopPlayers');
+    this.renderScores();
+  }
   private renderScores() {
+    const t = this.hsTab, isWin = (WIN_WINDOWS as readonly string[]).includes(t), w = t as WinWindow;
+    for (const c of this.hsTabs) c.classList.toggle('on', c.dataset.tab === t);
     this.hsBody.replaceChildren();
-    const head = el('tr'); for (const t of this.hsSel.value === 'overall' ? ['#', 'name', 'score'] : ['#', 'name', 'date', 'games', 'points']) head.appendChild(el('th', '', t)); this.hsBody.appendChild(head);
-    const rows = this.hsSel.value === 'overall' ? this.top.map((r) => [r.username, String(r.score)]) : this.scores.map((r) => [r.username, r.dateset, String(r.games), String(r.points)]);
+    const loaded = isWin ? this.winners[w] : undefined;
+    this.hsNote.textContent = isWin ? `most matches won ${WIN_LABEL[w][1]}` : t === 'streaks' ? 'top streaks this week (reset every Sunday night)' : 'top players overall';
+    const empty = isWin && !!loaded && loaded.length === 0;
+    this.hsEmpty.hidden = !empty; this.hsTable.hidden = empty;
+    if (empty) return;
+    const head = el('tr'); for (const h of isWin ? ['#', 'name', 'wins'] : t === 'overall' ? ['#', 'name', 'score'] : ['#', 'name', 'date', 'games', 'points']) head.appendChild(el('th', '', h)); this.hsBody.appendChild(head);
+    const rows = isWin ? (loaded ?? []).map((r) => [r.username, String(r.wins)]) : t === 'overall' ? this.top.map((r) => [r.username, String(r.score)]) : this.scores.map((r) => [r.username, r.dateset, String(r.games), String(r.points)]);
     rows.forEach((r, i) => { const tr = el('tr', r[0] === this.acct?.username ? 'me' : ''); tr.appendChild(el('td', '', String(i + 1))); for (const v of r) tr.appendChild(el('td', '', v)); this.hsBody.appendChild(tr); });
   }
 
@@ -226,15 +266,20 @@ export class Online {
     s.on('roundStart', (rs: RoundStart) => this.onRoundStart(rs));
     s.on('taps', (evs: TapEvent[]) => { if (!Array.isArray(evs)) return; this.sim?.add(evs); for (const e of evs) if (e[1] === this.room?.you && e[4]) this.confirmed.set(e[4], e[0]); });
     s.on('roundEnd', (re: RoundEnd) => this.onRoundEnd(re));
-    s.on('matchEnd', (m: MatchEnd) => { this.me = m; this.setView('matchEnd'); this.refreshUi(); });
+    s.on('matchEnd', (m: MatchEnd) => { this.me = m; this.meAt = performance.now(); this.setView('matchEnd'); this.refreshUi(); });
     s.on('aborted', () => { this.setView('menu'); this.sim = null; this.re = null; this.status.textContent = 'The other players left. Waiting for more...'; this.refreshUi(); });
     s.on('kicked', () => { this.exit(); });
     s.on('chatMsg', (m: { username: string; msg: string }) => { this.chat.push({ u: String(m.username), m: String(m.msg) }); if (this.chat.length > 80) this.chat.shift(); this.renderChat(); });
     s.on('updateUsrObj', (u: { username: string; handshake: string; score: number; streak?: Streak }) => {
       if (this.acct && u.username === this.acct.username) { this.acct = { username: u.username, handshake: u.handshake, score: u.score }; saveAccount(this.acct); if (u.streak) this.streak = u.streak; this.meLine.textContent = this.meText(); this.hello.textContent = `Hi ${u.username}  (score ${u.score})`; }
     });
-    s.on('highScores', (d: { scoreArr: ScoreRow[] }) => { this.scores = Array.isArray(d.scoreArr) ? d.scoreArr : []; if (this.S['scr-hs'] && !this.S['scr-hs'].hidden) this.renderScores(); const t = this.scores[0]; if (t && !this.banner) this.say(`All hail ${t.username}!`); });
+    s.on('highScores', (d: { scoreArr: ScoreRow[] }) => { this.scores = Array.isArray(d.scoreArr) ? d.scoreArr : []; if (this.S['scr-hs'] && !this.S['scr-hs'].hidden) this.renderScores(); const t = this.scores[0]; if (this.active && t && !this.banner) this.say(`All hail ${t.username}!`); });
     s.on('sentTopPlayers', (d: { topPlayers: TopRow[] }) => { this.top = Array.isArray(d.topPlayers) ? d.topPlayers : []; this.renderScores(); });
+    s.on('recentWinners', (d: { window: string; rows: WinRow[] }) => {
+      if (!d || !(WIN_WINDOWS as readonly string[]).includes(d.window)) return;
+      this.winners[d.window as WinWindow] = Array.isArray(d.rows) ? d.rows.filter((r) => r && typeof r.username === 'string').slice(0, 10).map((r) => ({ username: r.username, wins: Number(r.wins) || 0 })) : [];
+      if (this.S['scr-hs'] && !this.S['scr-hs'].hidden) this.renderScores();
+    });
     s.on('banner', (d: { text: string }) => this.say(String(d.text)));
     net.onDisconnect.push(() => { if (this.active) { this.connLost = true; this.connEl.hidden = false; } });
     net.onConnect.push(() => { if (this.active && this.connLost) void this.reconnect(); });
@@ -314,16 +359,35 @@ export class Online {
   canTap() { const me = this.room?.you ?? -1; return !!this.rs && me >= 0 && this.rs.active.includes(me) && this.view === 'play'; }
 
   // ======================= UI refresh =======================
+  get onBreak() { return !!this.room?.players.find((p) => p.seat === this.room!.you)?.onBreak; }
+  private isWide() { return innerWidth / innerHeight > 1.25 && (innerWidth - Math.min(innerWidth, innerHeight * 1080 / 1920)) / 2 >= 230; }
   private refreshUi() {
     if (!this.active) return;
     const r = this.room;
-    if (!r) { this.leaveBtn.hidden = true; this.nextBox.hidden = true; return; }
-    const lobby = r.phase === 'lobby';
+    if (!r) { this.leaveBtn.hidden = true; this.nextBox.hidden = true; this.dock.hidden = true; return; }
+    const brk = this.onBreak, lobby = r.phase === 'lobby' || brk; // somebody on a break always sees the lobby-style screen
     if (lobby) { this.lobbyTitle.textContent = r.kind === 'main' ? 'MAIN ROOM' : 'PRIVATE GAME'; this.renderLobby(); this.show('scr-lobby'); if (this.view !== 'menu') this.setView('menu'); }
-    else { if (!this.S['scr-hs'].hidden) { /* keep */ } else this.show(null); if (this.view === 'menu') this.setView(this.sim && this.rs ? (net.serverNow() >= this.rs.goAt ? 'play' : 'count') : 'wait'); }
+    else { if (!this.S['scr-hs'].hidden) { /* keep */ } else this.show(null); if (this.view === 'menu') this.setView(r.phase === 'matchEnd' && this.me ? 'matchEnd' : this.sim && this.rs ? (net.serverNow() >= this.rs.goAt ? 'play' : 'count') : 'wait'); }
     this.leaveBtn.hidden = lobby; this.renderChat(); this.renderNext();
-    const wide = innerWidth / innerHeight > 1.25 && !lobby && (innerWidth - Math.min(innerWidth, innerHeight * 1080 / 1920)) / 2 >= 230;
-    this.sideL.hidden = !wide; this.sideR.hidden = !wide; this.layoutSides(); this.renderSide(true);
+    const wide = this.isWide() && !lobby; this.wide = wide;
+    this.sideL.hidden = !wide; this.sideR.hidden = !wide; this.sideBreak.hidden = !(wide && this.view === 'matchEnd' && !brk);
+    this.layoutSides(); this.renderSide(true); this.layoutDock();
+  }
+  /** phones: chat + TAKE A BREAK under the match-end screen; the picker box sits right above it. Computers keep the side panel and the 68% spot. */
+  private layoutDock() {
+    const r = this.room, cr = this.env.canvas.getBoundingClientRect();
+    const show = !!r && this.view === 'matchEnd' && r.phase === 'matchEnd' && !this.onBreak && !this.wide;
+    if (this.dock.hidden === show) this.dock.hidden = !show;
+    this.nextBox.classList.toggle('dk', show);
+    let topPx = cr.top + cr.height * 0.9;
+    if (show) {
+      const vv = window.visualViewport, kb = vv ? Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop)) : 0;
+      this.dock.style.setProperty('--kb', kb + 'px'); this.dock.style.setProperty('--ch', Math.round(Math.min(120, Math.max(52, innerHeight * 0.12))) + 'px');
+      const d = this.dock.getBoundingClientRect(); topPx = d.top;
+      this.nextBox.style.visibility = kb > 80 ? 'hidden' : ''; // while the keyboard is up the picker steps aside
+      if (!this.nextBox.hidden) { this.nextBox.style.top = 'auto'; this.nextBox.style.bottom = (innerHeight - d.top + 6) + 'px'; if (kb <= 80) topPx = this.nextBox.getBoundingClientRect().top; }
+    } else if (!this.nextBox.hidden) { this.nextBox.style.visibility = ''; this.nextBox.style.bottom = 'auto'; this.nextBox.style.top = (cr.top + cr.height * 0.68) + 'px'; }
+    this.mlay = { docked: show, nextInY: (topPx - cr.top) / (cr.height / geo.CH) - 36 };
   }
   private renderLobby() {
     const r = this.room!; this.shareBox.hidden = r.kind !== 'private';
@@ -332,13 +396,15 @@ export class Online {
     for (const p of r.players) {
       const row = el('div', 'pl'); const d = el('span', 'dot'); d.style.background = COLORS[p.seat]; row.appendChild(d);
       row.appendChild(el('span', 'nm', p.name + (p.seat === r.you ? ' (you)' : '')));
-      const tags = [p.host ? 'HOST' : '', p.bot ? 'COMPUTER' : '', !p.connected ? 'away...' : '', p.watching ? 'watching' : ''].filter(Boolean).join(' ');
+      const tags = [p.host ? 'HOST' : '', p.bot ? 'COMPUTER' : '', !p.connected ? 'away...' : '', p.onBreak ? 'on a break' : '', p.watching ? 'watching' : ''].filter(Boolean).join(' ');
       if (tags) row.appendChild(el('span', 'tag', tags)); this.plist.appendChild(row);
     }
-    this.meLine.textContent = this.meText();
+    this.meLine.textContent = this.meText(); this.meLine.hidden = this.onBreak;
     const n = r.players.length;
-    this.status.textContent = n < 2 ? (r.kind === 'main' ? 'Get ready...' : 'Waiting for friends to join (you need 2 or more)...') : r.startsIn !== undefined ? `Starting soon (${n} players)...` : 'Get ready...';
-    this.setBox.replaceChildren();
+    const brk = this.onBreak; this.breakBtn.hidden = !(brk || (r.kind === 'main' && r.phase === 'lobby'));
+    this.breakBtn.textContent = brk ? "I'M BACK" : 'TAKE A BREAK'; this.breakBtn.className = 'btn ' + (brk ? 'yes' : 'ghost');
+    this.status.textContent = brk ? "You are on a break. Tap I'M BACK to play the next round." : n < 2 ? (r.kind === 'main' ? 'Get ready...' : 'Waiting for friends to join (you need 2 or more)...') : r.startsIn !== undefined ? `Starting soon (${n} players)...` : 'Get ready...';
+    this.setBox.replaceChildren(); this.setBox.hidden = brk;
     const sz = r.settings.size, rd = r.settings.round, host = this.iAmHost && r.kind === 'private' && r.phase === 'lobby';
     if (r.kind === 'private') {
       this.setBox.appendChild(el('h3', '', 'CIRCLE SIZE')); this.setBox.appendChild(this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], sz, host, (v) => net.emit('settings', { size: v })));
@@ -358,7 +424,7 @@ export class Online {
     return row;
   }
   private renderChat() {
-    for (const box of [this.chatBox, this.sideChat]) {
+    for (const box of [this.chatBox, this.sideChat, this.dockLog]) {
       box.replaceChildren();
       for (const m of this.chat.slice(-30)) {
         if (m.u === 'CB') box.appendChild(el('div', 'note', m.m));
@@ -372,7 +438,6 @@ export class Online {
     const show = !!r && this.view === 'matchEnd' && r.phase === 'matchEnd' && r.picker >= 0;
     this.nextBox.hidden = !show; if (!show || !r) return;
     const mine = r.picker === r.you, who = r.players.find((p) => p.seat === r.picker)?.name ?? '';
-    const cr = this.env.canvas.getBoundingClientRect(); this.nextBox.style.top = (cr.top + cr.height * 0.68) + 'px'; this.nextBox.style.bottom = 'auto';
     this.nextBox.appendChild(el('h3', 'pick', mine ? 'YOU PICK THE NEXT GAME' : `${who} is picking the next game`));
     const row = (label: string, chips: HTMLElement) => { const d = el('div', 'nrow'); d.appendChild(el('span', 'nl', label)); d.appendChild(chips); this.nextBox.appendChild(d); };
     row('SIZE', this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], r.settings.size, mine, (v) => net.emit('settings', { size: v })));
@@ -481,24 +546,36 @@ export class Online {
       R.rrect(70, by, 940, bh, 12); c.fillStyle = 'rgba(255,255,255,0.12)'; c.fill();
       if (len > 4) { c.save(); R.rrect(70, by, Math.max(len, 24), bh, 12); if (win) { c.shadowColor = col; c.shadowBlur = 30; } c.fillStyle = col; c.fill(); if (win) { c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); } c.restore(); }
     });
-    if (done && !re.matchOver) R.text('next round starting...', geo.CW / 2, 1840, 38, '#aaa', 'center', 0, 400);
+    if (done && !re.matchOver) { R.text('next round starting...', geo.CW / 2, 1840, 38, '#aaa', 'center', 0, 400); if (this.room?.kind === 'main') R.fitText('first to 3 rounds picks the next game', geo.CW / 2, 1890, 30, 960, '#aaa', 'center', 400); }
   }
   private drawMatchEnd() {
     const { R } = this.env, c = R.ctx, m = this.me!; c.setTransform(1, 0, 0, 1, 0, 0);
+    const dk = this.mlay.docked; // phones: compact, chat sits under it
     const tie = m.winners.length > 1, col = tie ? '#fff' : COLORS[m.winners[0]];
-    c.save(); R.fitText(tie ? 'DRAW!' : `${m.names[m.winners[0]]} WINS!`, geo.CW / 2, 225, 104 + Math.sin(this.viewT * 4) * 3, 980, col, 'center'); c.restore();
-    R.text(tie ? m.winners.map((i) => m.names[i]).join(' + ') : 'MATCH WINNER', geo.CW / 2, 318, 40, '#fff', 'center', 0, 400);
-    const act = m.active, cols = Math.min(3, act.length), cw = 1000 / cols;
+    c.save(); R.fitText(tie ? 'DRAW!' : `${m.names[m.winners[0]]} WINS!`, geo.CW / 2, dk ? 205 : 225, (dk ? 92 : 104) + Math.sin(this.viewT * 4) * 3, 980, col, 'center'); c.restore();
+    R.text(tie ? m.winners.map((i) => m.names[i]).join(' + ') : 'MATCH WINNER', geo.CW / 2, dk ? 275 : 318, dk ? 36 : 40, '#fff', 'center', 0, 400);
+    const act = m.active, cols = Math.min(3, act.length), cw = 1000 / cols, y0 = dk ? 355 : 420, rowH = dk ? 235 : 300;
     act.forEach((i, k) => {
-      const x = 40 + (k % cols) * cw + cw / 2, y = 420 + Math.floor(k / cols) * 300, win = m.winners.includes(i);
+      const x = 40 + (k % cols) * cw + cw / 2, y = y0 + Math.floor(k / cols) * rowH, win = m.winners.includes(i);
+      if (dk) {
+        c.save(); if (win) { c.shadowColor = COLORS[i]; c.shadowBlur = 30; } c.beginPath(); c.arc(x, y + 20, win ? 36 : 28, 0, 7); c.fillStyle = COLORS[i]; c.fill(); c.restore();
+        drawSymbol(c, i, x, y + 20, win ? 13 : 10, 'rgba(255,255,255,0.8)', 4);
+        R.text(String(m.wins[i]), x, y + 84, win ? 62 : 52, '#fff', 'center', win ? 20 : 0);
+        R.fitText(m.names[i], x, y + 136, 34, cw - 24, '#fff', 'center');
+        R.text(`${m.avgPct[i].toFixed(1)}%`, x, y + 176, 32, '#aaa', 'center', 0, 400);
+        return;
+      }
       c.save(); if (win) { c.shadowColor = COLORS[i]; c.shadowBlur = 30; } c.beginPath(); c.arc(x, y + 20, win ? 40 : 32, 0, 7); c.fillStyle = COLORS[i]; c.fill(); c.restore();
       drawSymbol(c, i, x, y + 20, win ? 14 : 11, 'rgba(255,255,255,0.8)', 4);
       R.text(String(m.wins[i]), x, y + 100, win ? 78 : 64, '#fff', 'center', win ? 24 : 0);
       R.fitText(m.names[i], x, y + 160, 38, cw - 24, '#fff', 'center');
       R.text(`${m.avgPct[i].toFixed(1)}%`, x, y + 210, 38, '#aaa', 'center', 0, 400);
     });
-    const secs = Math.max(0, Math.ceil(m.nextIn / 1000 - this.viewT));
-    R.text(secs > 0 ? `next game in ${secs}` : 'next game starting...', geo.CW / 2, (this.room?.picker ?? -1) >= 0 ? 1225 : 1780, 42, '#fff', 'center');
+    const namesBottom = y0 + (Math.ceil(act.length / cols) - 1) * rowH + (dk ? 200 : 230);
+    const secs = Math.max(0, Math.ceil(m.nextIn / 1000 - (performance.now() - this.meAt) / 1000));
+    const ny = dk ? Math.max(this.mlay.nextInY, namesBottom + 26) : (this.room?.picker ?? -1) >= 0 ? 1225 : 1780;
+    this.mdraw = { namesBottom, nextIn: ny };
+    R.text(secs > 0 ? `next game in ${secs}` : 'next game starting...', geo.CW / 2, ny, 42, '#fff', 'center');
   }
 
   // ======================= test hooks =======================
@@ -507,8 +584,13 @@ export class Online {
     return {
       active: this.active, settings: this.room?.settings ?? null, view: this.view, phase: this.room?.phase ?? null, code: this.room?.code ?? null, you: this.room?.you ?? -1, players: this.room?.players.map((p) => ({ name: p.name, seat: p.seat, bot: p.bot, wins: p.wins })) ?? [],
       tick: g?.tick ?? 0, counts: g ? Array.from(g.counts) : [], cells: g?.cells ?? 0, rebuilds: this.sim?.rebuilds ?? 0, ghosts: this.ghosts.length, delay: this.delay, rtt: net.rtt, offset: net.offset,
-      re: this.re, me: this.me, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null,
+      re: this.re, me: this.me, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null, onBreak: this.onBreak, lay: this.layDebug(), chatFocus: document.activeElement === this.dockInput || document.activeElement === this.chatInput, dockValue: this.dockInput.value,
     };
+  }
+  /** px geometry of everything on the match-end screen, for the overlap checks */
+  private layDebug() {
+    const cr = this.env.canvas.getBoundingClientRect(), k = cr.height / geo.CH, box = (e: HTMLElement) => { const r = e.getBoundingClientRect(); return e.hidden || e.style.visibility === 'hidden' ? null : { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; };
+    return { docked: this.mlay.docked, namesBottom: cr.top + this.mdraw.namesBottom * k, nextInTop: cr.top + (this.mdraw.nextIn - 21) * k, nextInBottom: cr.top + (this.mdraw.nextIn + 21) * k, next: box(this.nextBox), dock: box(this.dock), vh: innerHeight, vw: innerWidth };
   }
   dropSocket() { net.socket.io.engine?.close(); }
   tapAt(x: number, y: number) { this.env.input.mouse.queue!.push({ x, y }); }

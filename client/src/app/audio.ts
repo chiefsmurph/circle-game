@@ -4,12 +4,19 @@ export class Audio_ {
   ctx: AudioContext | null = null; master!: GainNode; muted = false;
   lobby = new Audio('audio/lobby.mp3'); round = new Audio('audio/round.mp3');
   voices = new Map<number, { o: OscillatorNode; g: GainNode; o2: OscillatorNode }>();
-  constructor() { this.lobby.loop = true; this.lobby.volume = 0.35; this.round.volume = 0.55; }
+  onMute: (() => void)[] = [];
+  constructor() {
+    try { this.muted = localStorage.getItem('cc.muted') === '1'; } catch { /* private mode */ }
+    this.lobby.muted = this.round.muted = this.muted;
+    this.lobby.loop = true; this.lobby.volume = 0.35; this.round.volume = 0.55;
+  }
   init() {
     if (this.ctx) { void this.ctx.resume(); return; }
-    this.ctx = new AudioContext(); this.master = this.ctx.createGain(); this.master.gain.value = 0.9; this.master.connect(this.ctx.destination);
+    this.ctx = new AudioContext(); this.master = this.ctx.createGain(); this.master.gain.value = this.muted ? 0 : 0.9; this.master.connect(this.ctx.destination);
   }
-  toggleMute() { this.muted = !this.muted; this.lobby.muted = this.round.muted = this.muted; if (this.master) this.master.gain.value = this.muted ? 0 : 0.9; return this.muted; }
+  toggleMute() { this.muted = !this.muted; this.lobby.muted = this.round.muted = this.muted; if (this.master) this.master.gain.value = this.muted ? 0 : 0.9;
+    try { localStorage.setItem('cc.muted', this.muted ? '1' : '0'); } catch { /* private mode */ }
+    this.onMute.forEach((f) => f()); return this.muted; }
   music(which: 'lobby' | 'round' | 'none') {
     if (which !== 'lobby') this.lobby.pause();
     if (which !== 'round') { this.round.pause(); }

@@ -11,7 +11,7 @@ export const BAD_WORDS = ['fuck', 'cock', 'pus', 'dick', 'bastard', 'cunt', 'ass
 /** original bot names (first one is the classic "COMPUTER") */
 export const BOT_NAMES = ['COMPUTER', 'manik', 'turnip', 'nashua', 'remla', 'tarren', 'zenbot', 'durnery', 'ronad', 'tona', 'tempest', 'larry', 'karalata', 'lucy'];
 /** original banner messages ("saySomething") */
-export const BANNERS = ['Circle Clash Party every day at 6:30 PST', "last week's winners - tie!...dikfuk & ggrff"];
+export const BANNERS = ['Circle Clash Party every day at 6:30 PST'];
 
 export type SizeName = 'small' | 'medium' | 'large';
 export type SpeedName = 'slow' | 'medium' | 'fast';
@@ -21,7 +21,7 @@ export const ROUND_CHOICES = [10, 15, 20];
 
 export type Phase = 'lobby' | 'count' | 'play' | 'reveal' | 'matchEnd';
 
-export interface PlayerInfo { seat: number; name: string; bot: boolean; connected: boolean; wins: number; host: boolean; watching: boolean; score?: number }
+export interface PlayerInfo { seat: number; name: string; bot: boolean; connected: boolean; wins: number; host: boolean; watching: boolean; onBreak?: boolean; score?: number }
 export interface RoomState {
   code: string; // 'main-1' or the private code
   kind: 'main' | 'private';
@@ -39,3 +39,9 @@ export interface RoundStart { round: number; goAt: number; serverNow: number; ro
 export type TapEvent = [number, number, number, number, number];
 export interface RoundEnd { round: number; counts: number[]; cells: number; pct: number[]; winners: number[]; winBy: number; winByPerc: number; wins: number[]; totalsPct: number[]; matchOver: boolean; active: number[]; names: string[] }
 export interface MatchEnd { winners: number[]; wins: number[]; avgPct: number[]; names: string[]; active: number[]; nextIn: number }
+
+/** recent winners board: rolling windows, top 10 by matches won in a main room */
+export const WIN_WINDOWS = ['hour', 'day', 'week', 'month'] as const;
+export type WinWindow = (typeof WIN_WINDOWS)[number];
+export const WIN_WINDOW_MS: Record<WinWindow, number> = { hour: 3_600_000, day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000 };
+export interface WinRow { username: string; wins: number }

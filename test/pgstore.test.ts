@@ -38,3 +38,37 @@ describe('PgStore on the existing table', () => {
     expect((await pool.query('SELECT count(*)::int AS n FROM highscores')).rows[0].n).toBe(2);
   });
 });
+
+describe('recent winners table (new, additive)', () => {
+  const H = 3_600_000;
+  it('creates only the new table, records wins, windows use old timestamps, nothing is deleted or altered', async () => {
+    const { store, pool } = await setup();
+    await store.ensureWins(); // (pg-mem cannot re-run IF NOT EXISTS twice; real Postgres can)
+    expect(store.winsOk).toBe(true);
+    await store.recordWin('dayguy'); await store.recordWin('dayguy'); await store.recordWin('other');
+    await store.recordWin('weekly', new Date(Date.now() - 3 * 24 * H)); await store.recordWin('oldie', new Date(Date.now() - 40 * 24 * H));
+    await store.recordWin('hourly', new Date(Date.now() - 0.3 * H));
+    const names = async (w: 'hour' | 'day' | 'week' | 'month') => (await store.recentWinners(w)).map((r) => r.username + ':' + r.wins);
+    expect(await names('hour')).toEqual(['dayguy:2', 'other:1', 'hourly:1']);
+    expect(await names('day')).toEqual(['dayguy:2', 'other:1', 'hourly:1']);
+    expect(await names('week')).toEqual(['dayguy:2', 'other:1', 'hourly:1', 'weekly:1']);
+    expect(await names('month')).not.toContain('oldie:1');
+    expect((await pool.query('SELECT count(*)::int AS n FROM matchwins')).rows[0].n).toBe(6); // the old row is still there
+    expect((await pool.query('SELECT count(*)::int AS n FROM highscores')).rows[0].n).toBe(2);
+    for (let i = 0; i < 12; i++) await store.recordWin('bulk' + i);
+    expect((await store.recentWinners('hour')).length).toBe(10);
+    await store.recordWin("x'); DROP TABLE h;--");
+    expect((await pool.query('SELECT count(*)::int AS n FROM highscores')).rows[0].n).toBe(2);
+  });
+  it('if the new table cannot be made, Postgres still works for accounts and the board is empty (one log line)', async () => {
+    const { pool } = await setup(); const errs: string[] = []; const orig = console.error; console.error = (...a: unknown[]) => { errs.push(a.join(' ')); };
+    const failing = { query: (sql: string, p?: unknown[]) => (/matchwins/.test(sql) ? Promise.reject(Object.assign(new Error('permission denied'), { code: '42501' })) : pool.query(sql, p as never)), on() {} };
+    const s = new PgStore(failing as never);
+    try {
+      await s.ensureWins();
+      expect(s.winsOk).toBe(false); expect(errs.length).toBe(1);
+      await s.recordWin('somebody'); expect(await s.recentWinners('day')).toEqual([]);
+      expect((await s.verify('oldtimer', '6c84fb90-12c4-11e1-840d-7b25c5ee775a'))?.score).toBe(412);
+    } finally { console.error = orig; }
+  });
+});

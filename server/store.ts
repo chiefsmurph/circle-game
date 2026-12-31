@@ -2,6 +2,7 @@
 // otherwise an in-memory list so the game still runs.
 import { Pool } from 'pg';
 import { randomUUID } from 'node:crypto';
+import { WIN_WINDOW_MS, WinRow, WinWindow } from '../shared/protocol';
 
 export interface UserRow { username: string; handshake: string; score: number; games: number; points: number }
 export interface StreakRow { username: string; dateset: string; games: number; points: number }
@@ -19,6 +20,10 @@ export interface Store {
   submitStreak(username: string, date: string, games: number, points: number): Promise<void>;
   streaks(): Promise<StreakRow[]>;
   top(): Promise<TopRow[]>;
+  /** a human won a whole match in a main room (never deletes anything) */
+  recordWin(username: string, at?: Date): Promise<void>;
+  /** top 10 by matches won in the rolling window, ties broken by the most recent win */
+  recentWinners(win: WinWindow): Promise<WinRow[]>;
   close(): Promise<void>;
 }
 
@@ -50,6 +55,13 @@ export class MemoryStore implements Store {
     return this.users.filter((u) => u.games > 0).sort((a, b) => b.games - a.games || b.points - a.points).slice(0, 10)
       .map((u) => ({ username: u.username, dateset: this.dates.get(u.username) ?? 'today', games: u.games, points: u.points }));
   }
+  wins: { username: string; at: number }[] = [];
+  async recordWin(username: string, at: Date = new Date()) { this.wins.push({ username, at: at.getTime() }); }
+  async recentWinners(win: WinWindow) {
+    const since = Date.now() - WIN_WINDOW_MS[win], agg = new Map<string, WinRow & { last: number }>();
+    for (const w of this.wins) if (w.at >= since) { const a = agg.get(w.username) ?? { username: w.username, wins: 0, last: 0 }; a.wins++; a.last = Math.max(a.last, w.at); agg.set(w.username, a); }
+    return [...agg.values()].sort((a, b) => b.wins - a.wins || b.last - a.last).slice(0, 10).map((a) => ({ username: a.username, wins: a.wins }));
+  }
   async top() { return [...this.users].sort((a, b) => b.score - a.score).slice(0, 10).map((u) => ({ username: u.username, score: u.score })); }
   async close() {}
 }
@@ -67,6 +79,28 @@ export class PgStore implements Store {
     // same idempotent creation as the original (never drops or alters anything)
     await this.pool.query('CREATE TABLE IF NOT EXISTS highscores (scoreId serial primary key, username VARCHAR(20) not null, handshake VARCHAR(40), dateset varchar(40), games INT, points INT, score INT)');
     await this.pool.query('CREATE TABLE IF NOT EXISTS players (playerId serial primary key, username VARCHAR(20) not null, handshake VARCHAR(40), dateset VARCHAR(20) not null, starscaught INT)');
+    await this.ensureWins();
+  }
+  winsOk = false;
+  /** the one new table (recent winners). If it cannot be made the game still runs on Postgres; the board is just empty. */
+  async ensureWins() {
+    try {
+      await this.pool.query('CREATE TABLE IF NOT EXISTS matchwins (id serial primary key, username VARCHAR(20) not null, won_at timestamptz not null default now())');
+      await this.pool.query('CREATE INDEX IF NOT EXISTS matchwins_won_at ON matchwins (won_at)');
+      this.winsOk = true;
+    } catch (e) { this.winsOk = false; console.error('recent winners table unavailable, the board will be empty:', (e as { code?: string }).code ?? (e as Error).message.split('\n')[0]); }
+  }
+  async recordWin(username: string, at?: Date) {
+    if (!this.winsOk) return;
+    if (at) await this.pool.query('INSERT INTO matchwins (username, won_at) VALUES ($1, $2)', [username, at]);
+    else await this.pool.query('INSERT INTO matchwins (username) VALUES ($1)', [username]);
+  }
+  async recentWinners(win: WinWindow) {
+    if (!this.winsOk) return [];
+    try {
+      const r = await this.pool.query('SELECT username, count(*) AS wins, max(won_at) AS last FROM matchwins WHERE won_at >= $1 GROUP BY username ORDER BY count(*) DESC, max(won_at) DESC LIMIT 10', [new Date(Date.now() - WIN_WINDOW_MS[win])]);
+      return r.rows.map((x) => ({ username: String(x.username), wins: Number(x.wins) || 0 }));
+    } catch (e) { console.error('recent winners query failed:', (e as Error).message); return []; }
   }
   private row(r: Record<string, unknown>): UserRow {
     return { username: String(r.username), handshake: String(r.handshake ?? ''), score: Number(r.score) || 0, games: Number(r.games) || 0, points: Number(r.points) || 0 };
