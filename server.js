@@ -46,7 +46,7 @@ var users = [];
 
 // read all users
 pool.query('SELECT * FROM highscores', function(err, result) {
-  console.log(err, result)
+  if (err || !result) return console.error('read users:', err && err.message);
   users = result.rows;
 });
 
@@ -55,40 +55,7 @@ users.push({
   score: 132
 });
 
-app.get('/removeScore', function(req, res, next) {
-
-  //console.log('deleting username ' + req.query.user + ' in table');
-
-  pool.query('DELETE from highscores WHERE username=\'' + req.query.user + '\'', function(err, result) {
-
-    //console.log('err ' + err + ' and result ' + result);
-    updateScoresAndEmit();
-    res.send(JSON.stringify(result));
-  });
-
-});
-
-app.get('/showdb', function(req, res, next) {
-
-  pool.query('SELECT * from highscores', function(err, result) {
-
-    updateScoresAndEmit(done);
-    res.send(JSON.stringify(result.rows));
-
-  });
-
-});
-
-app.get('/clearScores', function(req, res, next) {
-
-  pool.query('DELETE FROM highscores', function(err, result) {
-
-    res.send(JSON.stringify(result.rows));
-
-  });
-
-});
-
+// (12/30/2026) /removeScore, /showdb and /clearScores removed: they were open to anyone with no login.
 
 // INIT HIGH SCORE TABLE
 async function createTables() {
@@ -865,10 +832,11 @@ var findUnusedBot = function() {  // returns a Bot
 
 var verifyUser = function(userObj, cb) {
   console.log('verifying...' + JSON.stringify(userObj));
-    var queryText = 'SELECT * FROM highscores WHERE username = \'' + userObj.username + '\' AND handshake = \'' + userObj.handshake + '\'';
-    pool.query(queryText, function(err, result) {
+    if (!userObj || typeof userObj.username !== 'string' || typeof userObj.handshake !== 'string') return cb(null);
+    var queryText = 'SELECT * FROM highscores WHERE username = $1 AND handshake = $2';
+    pool.query(queryText, [userObj.username, userObj.handshake], function(err, result) {
 
-      if (err)  console.error(err);
+      if (err) { console.error(err); return cb(null); }
       var authorized = (result.rows.length);
       console.log('checking user ' + userObj.username + ' ' + authorized);
       if (authorized) {
@@ -887,11 +855,11 @@ var sendAll = function(evt, obj) {
 var updateSinglePlayerScore = function(username, newScore, cb) {
   var handshake = uuid.v1();
   //console.log('about to insert');
-  var queryText = 'UPDATE "highscores" SET "score"=' + newScore + ', "handshake"=\'' + handshake + '\' WHERE "username"=\'' + username + '\'';
+  var queryText = 'UPDATE "highscores" SET "score"=$1, "handshake"=$2 WHERE "username"=$3';
 
   //console.log(queryText);
 
-  pool.query(queryText, function(err, result) {
+  pool.query(queryText, [Math.round(newScore) || 0, handshake, username], function(err, result) {
 
     console.log( err, result);
     cb({
@@ -1184,11 +1152,13 @@ io.sockets.on('connection', function (socket) {
 
         //console.log('about to insert');
         var textDate = getCurDate();
-        var queryText = 'UPDATE "highscores" SET "dateset"=\'' + textDate + '\', "games"=' + data.games + ', "points"=' + data.pts + ' WHERE "username"=\'' + data.username + '\'';
+        var games = parseInt(data && data.games, 10), pts = parseInt(data && data.pts, 10);
+        if (!data || typeof data.username !== 'string' || !(games >= 0) || !(pts >= 0)) return;
+        var queryText = 'UPDATE "highscores" SET "dateset"=$1, "games"=$2, "points"=$3 WHERE "username"=$4';
 
         //console.log(queryText);
 
-        pool.query(queryText, function(err, result) {
+        pool.query(queryText, [textDate, games, pts, data.username], function(err, result) {
 
           console.log( err, result);
 
