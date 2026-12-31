@@ -1,3 +1,5 @@
+// REFERENCE ONLY, NOT RUN. This is the previous server.js (express 4 / socket.io 1.7). The live server is now server/*.ts -> dist/server.cjs.
+// Kept so the old rules can be compared side by side with where they went (see README, "Rules in the online game").
 
 const { pgString, pgConfig } = require('./config.js');
 const { Pool } = require('pg');
