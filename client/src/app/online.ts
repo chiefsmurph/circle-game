@@ -94,6 +94,7 @@ export class Online {
     this.shareBtn.onclick = () => void this.share();
     lc.appendChild(this.shareBox);
     this.status = el('p'); this.status.id = 'lobby-status'; lc.appendChild(this.status);
+    this.meLine = el('p', 'dim'); this.meLine.id = 'me-line'; lc.appendChild(this.meLine);
     this.plist = el('div', 'plist'); this.plist.id = 'lobby-players'; lc.appendChild(this.plist);
     this.setBox = el('div', 'card'); this.setBox.style.margin = '0'; this.setBox.id = 'lobby-settings'; lc.appendChild(this.setBox);
     this.chatBox = el('div', 'chat'); this.chatBox.id = 'lobby-chat'; lc.appendChild(this.chatBox);
@@ -128,7 +129,8 @@ export class Online {
     sci.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.sendChat(sci); });
     this.sideR.append(this.sideInfo, this.sideLink, this.sideChat, sci);
   }
-  nameMsg2!: HTMLElement;
+  nameMsg2!: HTMLElement; meLine!: HTMLElement;
+  private meText() { const a = this.acct, s = this.streak; return a ? `${a.username}  score ${a.score ?? 100}  |  streak ${s.cur.games} (${s.cur.points} pts)  |  best ${s.top.games}` : ''; }
 
   private show(id: string | null) {
     for (const k of Object.keys(this.S)) this.S[k].hidden = k !== id;
@@ -225,7 +227,7 @@ export class Online {
     s.on('kicked', () => { this.exit(); });
     s.on('chatMsg', (m: { username: string; msg: string }) => { this.chat.push({ u: String(m.username), m: String(m.msg) }); if (this.chat.length > 80) this.chat.shift(); this.renderChat(); });
     s.on('updateUsrObj', (u: { username: string; handshake: string; score: number; streak?: Streak }) => {
-      if (this.acct && u.username === this.acct.username) { this.acct = { username: u.username, handshake: u.handshake, score: u.score }; saveAccount(this.acct); if (u.streak) this.streak = u.streak; }
+      if (this.acct && u.username === this.acct.username) { this.acct = { username: u.username, handshake: u.handshake, score: u.score }; saveAccount(this.acct); if (u.streak) this.streak = u.streak; this.meLine.textContent = this.meText(); this.hello.textContent = `Hi ${u.username}  (score ${u.score})`; }
     });
     s.on('highScores', (d: { scoreArr: ScoreRow[] }) => { this.scores = Array.isArray(d.scoreArr) ? d.scoreArr : []; if (this.S['scr-hs'] && !this.S['scr-hs'].hidden) this.renderScores(); const t = this.scores[0]; if (t && !this.banner) this.say(`All hail ${t.username}!`); });
     s.on('sentTopPlayers', (d: { topPlayers: TopRow[] }) => { this.top = Array.isArray(d.topPlayers) ? d.topPlayers : []; this.renderScores(); });
@@ -328,6 +330,7 @@ export class Online {
       const tags = [p.host ? 'HOST' : '', p.bot ? 'COMPUTER' : '', !p.connected ? 'away...' : '', p.watching ? 'watching' : ''].filter(Boolean).join(' ');
       if (tags) row.appendChild(el('span', 'tag', tags)); this.plist.appendChild(row);
     }
+    this.meLine.textContent = this.meText();
     const n = r.players.length;
     this.status.textContent = n < 2 ? (r.kind === 'main' ? 'Waiting for someone to play with...' : 'Waiting for friends to join (you need 2 or more)...') : r.startsIn !== undefined ? `Starting soon (${n} players)...` : 'Get ready...';
     this.setBox.replaceChildren();

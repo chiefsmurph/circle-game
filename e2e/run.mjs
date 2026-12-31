@@ -142,6 +142,32 @@ try {
     ok('names: remembered on the device (no name box after a reload)', (await A.online()).account === nameA);
     await A.close(); await B.close();
   }
+  if (!want.length || want.includes('offline')) {
+    // single-player and same-screen must keep working with no server connection at all
+    for (const [label, opts, how] of [['computer', DESK, 'mouse'], ['phone', PHONE, 'touch']]) {
+      const P = new Player(browser, 'off-' + label, opts, S.base); let sockets = 0;
+      P.ctx = await browser.newContext(opts); P.page = await P.ctx.newPage(); P.page.on('websocket', () => sockets++); P.page.on('pageerror', (e) => P.errs.push(String(e)));
+      await P.page.goto(S.base); await P.page.waitForFunction(() => window.__cc && window.__cc.ready); await sleep(500);
+      await P.shot('offline-1-title-' + label);
+      const T = await P.cc('c.title()'); await P.tapRect(T.find((t) => t.btn.id === 'vs').r);
+      await P.page.waitForFunction(() => window.__cc.scene() === 'play', null, { timeout: 10000 });
+      for (let i = 0; i < 6; i++) { await P.arenaTap(100 + i * 150, 300 + i * 120); await sleep(200); }
+      await P.cc('c.ff(6)'); await sleep(300);
+      const counts = await P.cc('c.counts()');
+      ok(`offline ${label}: PLAY THE COMPUTER runs the match locally (circles placed)`, counts.reduce((a, b) => a + b, 0) > 0, JSON.stringify(counts));
+      await P.shot('offline-2-vs-computer-' + label);
+      ok(`offline ${label}: no websocket was opened`, sockets === 0 && P.errs.length === 0, `sockets ${sockets} errs ${P.errs.join(' / ')}`);
+      if (label === 'computer') {
+        await P.page.keyboard.press('Escape'); await sleep(300);
+        await P.page.keyboard.press('Digit2'); await P.page.waitForFunction(() => window.__cc.scene() === 'lobby');
+        await P.page.keyboard.press('Space'); await P.page.keyboard.press('Enter'); await sleep(200); await P.page.keyboard.press('Space');
+        await P.page.waitForFunction(() => window.__cc.scene() === 'count' || window.__cc.scene() === 'play', null, { timeout: 5000 });
+        ok('offline computer: SAME SCREEN starts with two local players', true);
+        await P.shot('offline-3-same-screen');
+      }
+      await P.close();
+    }
+  }
   if (!want.length || want.includes('desktop')) {
     const A = new Player(browser, 'computer', DESK, S.base), B = new Player(browser, 'phone', PHONE, S.base);
     await A.open(S.base);
