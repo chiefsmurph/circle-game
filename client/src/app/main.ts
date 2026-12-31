@@ -9,6 +9,7 @@ import { Fx } from './fx';
 import { geo, Input, setGeo, Source } from './input';
 import { COLORS, drawSymbol, NAMES } from './palette';
 import { Cursor, FONT, Renderer, YELLOW } from './render';
+import { Online } from './online';
 
 const qs = new URLSearchParams(location.search);
 const rnd = mulberry32((Date.now() & 0xffffff) | 1);
@@ -21,7 +22,7 @@ function fit() {
   const w = innerWidth - px(cs.paddingLeft) - px(cs.paddingRight), h = innerHeight - px(cs.paddingTop) - px(cs.paddingBottom);
   const s = Math.min(w / geo.CW, h / geo.CH); canvas.style.width = geo.CW * s + 'px'; canvas.style.height = geo.CH * s + 'px';
 }
-const pickOrient = (): Orient => { const o = qs.get('orient'); return o === 'tall' || o === 'wide' ? o : innerHeight > innerWidth ? 'tall' : 'wide'; };
+const pickOrient = (): Orient => { if (onlineOn) return 'tall'; const o = qs.get('orient'); return o === 'tall' || o === 'wide' ? o : innerHeight > innerWidth ? 'tall' : 'wide'; };
 const touchDev = () => (input && input.touch) || matchMedia('(pointer: coarse)').matches;
 /** switch board shape (only between games) */
 function applyLayout() {
@@ -33,7 +34,7 @@ addEventListener('orientationchange', () => setTimeout(() => { if (scene === 'ti
 fit();
 if (location.port) setInterval(() => fetch('./ping').catch(() => {}), 2000); // lets the launcher close the server when the window closes
 
-type Scene = 'title' | 'lobby' | 'count' | 'play' | 'timeup' | 'reveal' | 'matchEnd';
+type Scene = 'title' | 'lobby' | 'count' | 'play' | 'timeup' | 'reveal' | 'matchEnd' | 'online';
 interface Player { src: Source | null; bot: Bot | null; idx: number }
 
 // one plain settings object: always starts medium / 20 s / classic; changed only between games
@@ -44,6 +45,8 @@ if (qs.get('mode') === 'grow') S.mode = 'grow';
 let M: Settings = { ...S }; // snapshot used by the match in progress (keeps a match fair)
 let kind: 'vs' | 'local' = 'vs';
 
+let onlineOn = false; // online games always use the tall board
+let online: Online;
 let R: Renderer, input: Input; const audio = new Audio_(), fx = new Fx();
 let seats: Source[] = [];
 let scene: Scene = 'title', sceneT = 0, time = 0;
@@ -75,6 +78,9 @@ function makeBackdrop() {
   g.over = true; back = g; R.clearTerr();
 }
 
+function startOnline(code?: string) {
+  audio.ui(); onlineOn = true; setScene('online'); applyLayout(); online.open(code);
+}
 function startVs(src: Source) { kind = 'vs'; seats = [src]; audio.ui(); startMatch(); }
 function toLocal() { kind = 'local'; seats = []; audio.ui(); setScene('lobby'); }
 
@@ -148,7 +154,7 @@ function layout(): Layout {
 }
 /** Title buttons, in order. SAME SCREEN needs one device and one pointer per player (keyboards/pads/mouse), so it is hidden on a phone
  *  where fingers are not separate players. PLAY ONLINE is laid out but off until online play exists. */
-const SHOW_ONLINE = false;
+const SHOW_ONLINE = true;
 type Btn = { id: 'vs' | 'lo' | 'online'; label: string; sub: string };
 function titleButtons(): Btn[] {
   const b: Btn[] = [{ id: 'vs', label: 'PLAY THE COMPUTER', sub: 'just you' }];
@@ -173,16 +179,17 @@ function wrap(t: string, n: number): string[] {
 function update() {
   time += DT; sceneT += DT;
   input.poll(DT); fx.update(DT);
-  if (scene !== 'play' || game.mode !== 'classic') input.flush();
+  if ((scene !== 'play' || game.mode !== 'classic') && scene !== 'online') input.flush();
   if (input.keyEdges.includes('KeyM')) audio.toggleMute();
   if (input.keyEdges.includes('KeyF')) { if (document.fullscreenElement) void document.exitFullscreen(); else void document.documentElement.requestFullscreen?.(); }
   if (input.keyEdges.length || input.clicks.length || input.all().some((s) => s.pressed)) { const first = !audio.ctx; audio.init(); if (first && (scene === 'title' || scene === 'lobby')) audio.music('lobby'); }
-  if (input.keyEdges.includes('Escape') && scene !== 'title') { backToTitle(); input.endFrame(); return; }
+  if (input.keyEdges.includes('Escape') && scene !== 'title') { if (scene === 'online') online.escape(); else backToTitle(); input.endFrame(); return; }
   const nonMousePress = () => input.all().some((s) => s.pressed && s !== input.mouse) || input.keyEdges.includes('KeyR');
 
   switch (scene) {
     case 'title': {
       const T = titleRects(), tapped = (id: string) => T.some((t) => t.btn.id === id && clicked(t.r[0], t.r[1], t.r[2], t.r[3])), vs = tapped('vs'), lo = tapped('lo');
+      if (tapped('online') || (input.keyEdges.includes('Digit3') && SHOW_ONLINE)) { startOnline(); break; }
       const pad = input.all().find((s) => s.pressed && s.id.startsWith('pad'));
       if (vs) startVs(input.mouse);
       else if (input.keyEdges.includes('Digit1')) startVs(input.pointerSeen ? input.mouse : input.kbA);
@@ -193,6 +200,7 @@ function update() {
       break;
     }
     case 'lobby': lobbyUpdate(); break;
+    case 'online': online.update(DT); break;
     case 'count': {
       for (const p of players) if (p.src) input.take(p.src); // move cursors, ignore holds
       if (sceneT >= 3.0) { setScene('play'); audio.music('round'); audio.beep(true); }
@@ -243,7 +251,7 @@ function tickShown() {
   shown = shown.map((v, i) => v + (game.counts[i] / totalCells() - v) * k);
 }
 function backToTitle() {
-  applyLayout();
+  onlineOn = false; applyLayout();
   for (let i = 0; i < 8; i++) audio.growStop(i);
   audio.music('lobby'); setScene('title'); seats = []; R.clearTerr();
 }
@@ -263,6 +271,7 @@ function lobbyUpdate() {
 // ---------- drawing ----------
 function draw() {
   const sx = (Math.random() - 0.5) * fx.shake * 2, sy = (Math.random() - 0.5) * fx.shake * 2;
+  if (scene === 'online') { online.draw(time, sx, sy); return; }
   R.begin(sx, sy);
   const c = R.ctx;
   const menu = scene === 'title' || scene === 'lobby';
@@ -469,7 +478,14 @@ async function boot() {
   setGeo(pickOrient()); fit();
   R = new Renderer(canvas, { asfalt, frame: frameImg }); input = new Input(canvas);
   makeBackdrop();
+  online = new Online({
+    R, fx, audio, input, canvas, touchDev, backdrop: () => back, muted: () => audio.muted,
+    goTall: (on) => { onlineOn = on; applyLayout(); },
+    exit: () => { onlineOn = false; applyLayout(); audio.music('lobby'); setScene('title'); seats = []; R.clearTerr(); },
+  });
   audio.music('lobby'); setScene('title');
+  const joinCode = qs.get('g');
+  if (joinCode && /^[a-z0-9]{3,16}$/.test(joinCode)) startOnline(joinCode);
   if (auto) {
     const [n, d] = auto.split(':'); const bots = Math.max(2, Math.min(8, +n || 4));
     kind = 'vs'; seats = []; S.diff = (d as Difficulty) || 'hard'; S.bots = bots;
@@ -482,7 +498,7 @@ async function boot() {
     ff: (sec: number) => { ff += Math.round(sec / DT); }, resetPerf: () => { perf.frames.length = 0; perf.work.length = 0; },
     perf: () => ({ n: perf.frames.length, avgFrame: perf.frames.reduce((a, b) => a + b, 0) / Math.max(1, perf.frames.length), p95Frame: pct(perf.frames, 0.95), p99Frame: pct(perf.frames, 0.99), maxFrame: Math.max(0, ...perf.frames), avgWork: perf.work.reduce((a, b) => a + b, 0) / Math.max(1, perf.work.length), p99Work: pct(perf.work, 0.99), maxWork: Math.max(0, ...perf.work) }),
     goto: (s: Scene) => setScene(s), canvas, ready: true, layout: () => layout(), geo: () => ({ ...geo }), title: () => titleRects(),
-    arena: () => ({ w: game.w, h: game.h, cells: game.cells }),
+    arena: () => ({ w: game.w, h: game.h, cells: game.cells }), online: () => online.debug(), onlineTap: (x: number, y: number) => online.tapAt(x, y),
   };
   requestAnimationFrame(frame);
 }

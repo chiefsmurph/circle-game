@@ -4,5 +4,44 @@
 <style>@font-face{font-family:'Courier Prime';src:url('fonts/courier-prime-latin-400-normal.woff2') format('woff2');font-weight:400}
 @font-face{font-family:'Courier Prime';src:url('fonts/courier-prime-latin-700-normal.woff2') format('woff2');font-weight:700}
 html,body{margin:0;height:100%;background:rgb(100,0,1);overflow:hidden;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-body{position:fixed;inset:0;box-sizing:border-box;display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}canvas{display:block;cursor:none;background:rgb(100,0,1);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}</style></head>
-<body><canvas id="c"></canvas><script type="module" src="/src/app/main.ts"></script></body></html>
+body{position:fixed;inset:0;box-sizing:border-box;display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);font-family:'Courier Prime','Courier New',Courier,monospace;color:#fff}
+canvas{display:block;cursor:none;background:rgb(100,0,1);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+/* ---------- online screens (DOM, text always set with textContent) ---------- */
+#ui{position:fixed;inset:0;pointer-events:none;z-index:5}
+.scr{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:auto;background:rgba(40,0,0,.93);overflow-y:auto;touch-action:pan-y;padding:max(14px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom))}
+.scr[hidden],.hid[hidden]{display:none}
+.card{width:min(520px,100%);display:flex;flex-direction:column;gap:12px;margin:auto}
+h1,h2,h3,p{margin:0}
+h2{font-size:30px;text-align:center;letter-spacing:1px}
+h3{font-size:15px;font-weight:700;color:#bbb;text-align:center;letter-spacing:2px}
+p{font-size:16px;text-align:center;line-height:1.35}
+.dim{color:#aaa;font-size:14px}.err{color:#ff7b7b;min-height:20px}
+input[type=text]{font:700 28px 'Courier Prime',monospace;text-align:center;padding:12px;border-radius:14px;border:3px solid #fff;background:#fff;color:#000;width:100%;box-sizing:border-box;user-select:text;-webkit-user-select:text;touch-action:manipulation}
+input.link{font-size:17px;border-radius:12px}
+.btn{font:700 24px 'Courier Prime',monospace;min-height:56px;border-radius:30px;border:2px solid rgba(0,0,0,.55);background:#fff;color:#000;padding:10px 18px;cursor:pointer;touch-action:manipulation;width:100%;box-sizing:border-box}
+.btn small{display:block;font-weight:400;font-size:14px;color:#333;margin-top:2px}
+.btn.yes,.btn:active,.chip.on{background:#ffff00}
+.btn.big{min-height:84px;font-size:32px}
+.btn.ghost{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.5);min-height:44px;font-size:17px;font-weight:400}
+.chips{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.chip{font:700 17px 'Courier Prime',monospace;min-height:44px;min-width:76px;border-radius:24px;border:2px solid rgba(0,0,0,.55);background:#fff;color:#000;padding:6px 14px;cursor:pointer;touch-action:manipulation}
+.chip[disabled]{opacity:.55}
+.plist{display:flex;flex-direction:column;gap:6px}
+.pl{display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.1);border-radius:12px;padding:8px 12px;font-size:19px}
+.pl .dot{width:22px;height:22px;border-radius:50%;flex:none;border:2px solid rgba(255,255,255,.8)}
+.pl .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pl .tag{font-size:13px;color:#ffe81a}
+.chat{background:rgba(0,0,0,.35);border-radius:12px;padding:8px 10px;height:96px;overflow-y:auto;font-size:15px;text-align:left;touch-action:pan-y;user-select:text;-webkit-user-select:text}
+.chat .note{display:block;color:#aaa;font-style:italic}.chat b{color:#ffe81a}
+#banner{position:absolute;left:0;right:0;top:max(6px,env(safe-area-inset-top));text-align:center;font-size:15px;pointer-events:none;color:#ffe81a;text-shadow:0 1px 3px #000;transition:opacity .6s;opacity:0;padding:0 10px}
+#leave{position:absolute;left:max(6px,env(safe-area-inset-left));top:max(6px,env(safe-area-inset-top));width:46px;height:46px;border-radius:23px;border:2px solid rgba(255,255,255,.6);background:rgba(0,0,0,.55);color:#fff;font:700 22px 'Courier Prime',monospace;pointer-events:auto;touch-action:manipulation;padding:0;z-index:7;opacity:.7}
+#leave.sure{background:#c00;width:auto;padding:0 14px;opacity:1}
+#next{position:absolute;left:0;right:0;bottom:max(10px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:auto;padding:0 10px}
+#next .chips{background:rgba(0,0,0,.7);border-radius:20px;padding:8px}
+#conn{position:absolute;left:0;right:0;top:50%;text-align:center;font-size:26px;background:rgba(0,0,0,.8);padding:18px;pointer-events:none}
+.side{position:absolute;top:0;bottom:0;width:var(--sw,230px);display:flex;flex-direction:column;gap:10px;padding:18px 0;box-sizing:border-box;pointer-events:none;justify-content:center}
+.side .pl{font-size:20px}.side .pl .pc{font-size:20px;min-width:62px;text-align:right}
+.side.r .chat{height:34vh;pointer-events:auto}.side.r p{text-align:left}
+table{width:100%;border-collapse:collapse;font-size:16px}th{color:#bbb;font-size:13px;text-align:left}td,th{padding:4px 6px}tr.me td{color:#ffe81a}
+select{font:700 17px 'Courier Prime',monospace;padding:8px;border-radius:12px;width:100%}
+</style></head>
+<body><canvas id="c"></canvas><div id="ui"></div><script type="module" src="/src/app/main.ts"></script></body></html>

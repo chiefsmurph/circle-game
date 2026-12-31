@@ -354,10 +354,10 @@ export class Room {
         const row = await this.ctx.store.getUser(u); if (!row) continue;
         const mult = s.seat === winnerSeat ? 1 + (res.winByPerc * humans.length / 2) / 100 : 1 - ((res.winByPerc / 3) / 100);
         const score = Math.ceil(row.score * mult);
-        const rotate = !!s.conn;
+        const rotate = !!s.conn && res.matchOver; // the handshake changes once per finished match (fewer chances to miss the new one)
         const hs = await this.ctx.store.setScore(u, score, rotate);
-        if (s.conn) { s.conn.score = score; s.conn.socket.emit('updateUsrObj', { username: u, handshake: hs ?? row.handshake, score }); }
         await this.rooms.streakUpdate(u, s.seat === winnerSeat, res.winBy);
+        if (s.conn) { s.conn.score = score; s.conn.socket.emit('updateUsrObj', { username: u, handshake: hs ?? row.handshake, score, streak: this.rooms.streakOf(u) }); }
       } catch (e) { console.error('score update failed:', (e as Error).message); }
     }
     void counts;

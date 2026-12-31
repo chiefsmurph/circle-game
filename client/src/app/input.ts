@@ -62,6 +62,7 @@ export class Input {
     this.mouse.queue = [];
 
     window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target.tagName)) return; // typing in a name or chat box is not a game key
       if (['Space', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.keys.add(e.code); this.keyEdges.push(e.code);

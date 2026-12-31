@@ -204,4 +204,44 @@ export class Renderer {
       if (bwid > 2) { c.save(); this.rrect(x, y + 60, Math.max(bwid, 30), 30, 15); if (i === lead) { c.shadowColor = col; c.shadowBlur = 22; } c.fillStyle = col; c.fill(); c.restore(); }
     }
   }
+
+  /** a line of text that may be smaller than the phone minimum: shrinks to fit maxW and cuts with ".." if still too long */
+  fitText(s: string, x: number, y: number, size: number, maxW: number, color: string, align: CanvasTextAlign = 'left', weight = 700) {
+    const c = this.ctx; c.save(); c.textAlign = align; c.textBaseline = 'middle'; c.fillStyle = color;
+    let sz = size; c.font = `${weight} ${sz}px ${FONT}`;
+    while (c.measureText(s).width > maxW && sz > 18) { sz -= 2; c.font = `${weight} ${sz}px ${FONT}`; }
+    while (s.length > 3 && c.measureText(s).width > maxW) s = s.slice(0, -1);
+    c.fillText(s, x, y); c.restore();
+  }
+
+  /** Online phone/computer layout (always the tall board): same strips as hudTall but with player names and only the players in this round. */
+  hudOnline(g: Game, shown: number[], round: number, wins: number[], names: string[], active: number[], muted: boolean, label: string, left: number) {
+    const c = this.ctx; c.setTransform(1, 0, 0, 1, 0, 0);
+    const { ax, bw, ay, bh } = geo;
+    const crit = left <= 5 && left > 0;
+    this.rrect(ax + 70, 34, 270, 76, 16); c.fillStyle = 'rgba(0,0,0,0.7)'; c.fill();
+    this.text(`ROUND ${round}/5`, ax + 90, 72, 40, '#fff', 'left');
+    this.fitText(label + (muted ? ' MUTED' : ''), ax + 350 + (bw - 350 - 210) / 2, 72, 34, bw - 350 - 230, '#fff', 'center');
+    const sec = crit ? left.toFixed(1) : String(Math.ceil(left));
+    const pulse = crit ? 1 + 0.14 * Math.pow(Math.max(0, 1 - (left % 1)), 3) : 1, w = 210;
+    this.rrect(ax + bw - w, 14, w, 118, 20); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
+    c.save(); c.translate(ax + bw - w / 2, 75); c.scale(pulse, pulse);
+    this.text(sec, 0, 0, crit ? 84 : 96, crit ? '#ff3b3b' : '#fff', 'center', crit ? 34 : 0); c.restore();
+    const n = active.length, rows = n > 3 ? 2 : 1, cols = Math.ceil(n / rows), y0 = ay + bh + 26, rowH = 118, colW = bw / cols;
+    this.rrect(ax, y0 - 8, bw, rows * rowH + 6, 16); c.fillStyle = 'rgba(0,0,0,0.72)'; c.fill();
+    const mx = Math.max(...active.map((i) => shown[i] ?? 0), 0.2) * 1.12;
+    let lead = -1, lb = 0; for (const i of active) if (g.counts[i] > lb) { lb = g.counts[i]; lead = i; }
+    active.forEach((i, k) => {
+      const r = Math.floor(k / cols), q = k % cols, x = ax + 14 + q * colW, y = y0 + r * rowH, w2 = colW - 24, col = COLORS[i];
+      c.beginPath(); c.arc(x + 16, y + 20, 16, 0, 7); c.fillStyle = col; c.fill(); drawSymbol(c, i, x + 16, y + 20, 7, 'rgba(255,255,255,0.8)', 3);
+      const dots = wins[i] ?? 0;
+      this.fitText(names[i] || '', x + 42, y + 20, 32, w2 - 42 - dots * 24 - 4, '#fff');
+      for (let k2 = 0; k2 < dots; k2++) { c.beginPath(); c.arc(x + w2 - 10 - k2 * 24, y + 20, 8, 0, 7); c.fillStyle = col; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 2; c.stroke(); }
+      this.text(`${((shown[i] ?? 0) * 100).toFixed(1)}%`, x, y + 72, 38, '#fff', 'left');
+      const bx = x + 142, bwid0 = w2 - 142;
+      this.rrect(bx, y + 58, bwid0, 28, 14); c.fillStyle = 'rgba(255,255,255,0.14)'; c.fill();
+      const bwid = Math.max(0, Math.min(1, (shown[i] ?? 0) / mx)) * bwid0;
+      if (bwid > 2) { c.save(); this.rrect(bx, y + 58, Math.max(bwid, 28), 28, 14); if (i === lead) { c.shadowColor = col; c.shadowBlur = 22; } c.fillStyle = col; c.fill(); c.restore(); }
+    });
+  }
 }
