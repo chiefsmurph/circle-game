@@ -1,0 +1,462 @@
+// Rooms: one main room (a second opens when it is full) and private friend games. The server owns the game:
+// it runs the shared engine at fixed 60 Hz steps, decides ownership and the winner, and rebroadcasts every tap
+// with its tick so clients replay the same engine.
+import type { Server, Socket } from 'socket.io';
+import { randomBytes } from 'node:crypto';
+import { createBot, botStep, Bot } from '../shared/engine/bot';
+import { ARENAS, DT, MAX_ROUNDS, TICK_RATE, WINS_NEEDED } from '../shared/engine/config';
+import { createGame, Game, PlayerInput, step } from '../shared/engine/game';
+
+import { mulberry32 } from '../shared/engine/rng';
+import {
+  BANNERS, BOT_NAMES, CHAT_MAX, DEFAULT_ROOM_SETTINGS, GRACE_MS, MAX_SEATS, MAX_TAP_QUEUE, MatchEnd, Phase, PlayerInfo, ROUND_CHOICES,
+  RoomSettings, RoomState, RoundEnd, RoundStart, SizeName, TapEvent,
+} from '../shared/protocol';
+import { dateLabel, Store } from './store';
+
+export interface Timings {
+  countMs: number; lobbyMs: number; revealMs: number; matchEndMs: number; botJoinMin: number; botJoinMax: number; graceMs: number;
+  /** tests only: shorten rounds (seconds) regardless of the room setting */
+  roundSecondsOverride?: number;
+}
+export const DEFAULT_TIMINGS: Timings = { countMs: 3000, lobbyMs: 6000, revealMs: 6500, matchEndMs: 12000, botJoinMin: 400, botJoinMax: 2900, graceMs: GRACE_MS };
+
+export interface Streak { cur: { games: number; points: number }; top: { games: number; points: number } }
+export interface Ctx { io: Server; store: Store; timings: Timings; rooms: Rooms }
+
+export interface Conn {
+  socket: Socket; id: string; username: string | null; score: number;
+  room: Room | null; seat: number; token: string | null;
+}
+export interface Seat {
+  seat: number; name: string; bot: Bot | null; botLeaving: boolean; conn: Conn | null; token: string; username: string | null;
+  grace: NodeJS.Timeout | null; left: boolean; inRound: boolean;
+  queue: { x: number; y: number; n: number }[]; held: boolean; tokens: number; refilled: number;
+}
+
+const TICK_MS = 1000 / TICK_RATE;
+const TAP_BURST = 10, TAP_REFILL = 15; // a fast human (about 8 taps/s) is never limited
+const ARENA = ARENAS.tall;
+const rid = (n: number) => randomBytes(n).toString('hex');
+
+export class Room {
+  seats: (Seat | null)[] = Array(MAX_SEATS).fill(null);
+  phase: Phase = 'lobby';
+  settings: RoomSettings = { ...DEFAULT_ROOM_SETTINGS };
+  hostSeat = -1;
+  game: Game | null = null;
+  goAt = 0;
+  roundNo = 0;
+  wins = Array(MAX_SEATS).fill(0) as number[];
+  totals = Array(MAX_SEATS).fill(0) as number[]; // sum of per-round percentages
+  roundsPlayed = 0;
+  log: TapEvent[] = [];
+  pending: TapEvent[] = [];
+  active: number[] = [];
+  timer: NodeJS.Timeout | null = null;
+  startTimer: NodeJS.Timeout | null = null; startsAt = 0;
+  botTimer: NodeJS.Timeout | null = null;
+  roundTicks = 0;
+  chatBucket = new Map<number, { t: number; n: number }>();
+  closed = false;
+  resetAfter = false; // a bot left mid-round: start a fresh match after this round
+  rng = mulberry32((Date.now() & 0xffffff) | 1);
+
+  constructor(public ctx: Ctx, public code: string, public kind: 'main' | 'private') {}
+
+  get chan() { return 'room:' + this.code; }
+  get io() { return this.ctx.io; }
+  get T() { return this.ctx.timings; }
+
+  // ---------- membership ----------
+  seatList() { return this.seats.filter((s): s is Seat => !!s); }
+  present() { return this.seatList().filter((s) => !s.left); }
+  humans() { return this.present().filter((s) => !s.bot); }
+  connectedHumans() { return this.humans().filter((s) => s.conn); }
+  bots() { return this.present().filter((s) => s.bot); }
+  free() { return this.seats.findIndex((s) => !s); }
+  isFull() { return this.free() < 0; }
+  isEmpty() { return this.humans().length === 0; }
+
+  join(conn: Conn): { ok: true; seat: number } | { ok: false; error: string } {
+    // same account already seated here -> take over that seat (a reconnect from another tab / device)
+    if (conn.username) {
+      const dup = this.humans().find((s) => s.username === conn.username);
+      if (dup) { this.rebind(dup, conn); return { ok: true, seat: dup.seat }; }
+    }
+    // a main room keeps one seat for humans: a lone bot gives its place away
+    let i = this.free();
+    if (i < 0 && this.kind === 'main') { const b = this.bots()[0]; if (b) { this.removeSeat(b.seat, true); i = this.free(); } }
+    if (i < 0) return { ok: false, error: 'room is full' };
+    const token = rid(12);
+    const s: Seat = { seat: i, name: conn.username ?? 'player', bot: null, botLeaving: false, conn, token, username: conn.username, grace: null, left: false, inRound: false, queue: [], held: false, tokens: TAP_BURST, refilled: Date.now() };
+    this.seats[i] = s; conn.room = this; conn.seat = i; conn.token = token;
+    conn.socket.join(this.chan);
+    if (this.hostSeat < 0 && this.kind === 'private') this.hostSeat = i;
+    this.rooms.register(token, this, i);
+    this.note(`${s.name} (${conn.score}) just joined.`);
+    this.afterMembership(true);
+    this.sendFullTo(conn);
+    return { ok: true, seat: i };
+  }
+  get rooms() { return this.ctx.rooms; }
+
+  private rebind(s: Seat, conn: Conn) {
+    if (s.conn && s.conn !== conn) { const old = s.conn; s.conn = null; old.room = null; old.seat = -1; old.socket.leave(this.chan); old.socket.emit('kicked', { reason: 'signed in somewhere else' }); }
+    if (s.grace) { clearTimeout(s.grace); s.grace = null; }
+    s.conn = conn; conn.room = this; conn.seat = s.seat; conn.token = s.token; conn.socket.join(this.chan);
+    s.name = conn.username ?? s.name;
+    this.afterMembership(false);
+    this.sendFullTo(conn);
+  }
+  resume(conn: Conn, seat: number) { const s = this.seats[seat]; if (!s || s.bot || s.left) return false; this.rebind(s, conn); return true; }
+
+  /** socket dropped: keep the seat for the grace period */
+  disconnected(conn: Conn) {
+    const s = this.seats[conn.seat]; if (!s || s.conn !== conn) return;
+    s.conn = null; s.queue.length = 0;
+    if (this.phase === 'lobby' || this.phase === 'matchEnd') { /* seat kept for grace too */ }
+    s.grace = setTimeout(() => { s.grace = null; this.leaveSeat(s.seat); }, this.T.graceMs);
+    this.afterMembership(false);
+  }
+  /** player chose to leave (or grace ran out) */
+  leaveSeat(seat: number) {
+    const s = this.seats[seat]; if (!s) return;
+    if (s.grace) { clearTimeout(s.grace); s.grace = null; }
+    if (s.conn) { s.conn.socket.leave(this.chan); s.conn.room = null; s.conn.seat = -1; s.conn.token = null; s.conn = null; }
+    this.rooms.unregister(s.token);
+    if (!s.bot) this.note(`${s.name} just left.`);
+    if (this.phase === 'play' || this.phase === 'count') { s.left = true; s.queue.length = 0; } // stays in this round's picture, gone after it
+    else this.seats[seat] = null;
+    if (this.hostSeat === seat) { const h = this.humans()[0]; this.hostSeat = h ? h.seat : -1; }
+    this.rooms.streakLeft(s.username);
+    this.afterMembership(true);
+  }
+  removeSeat(seat: number, immediate = false) {
+    const s = this.seats[seat]; if (!s) return;
+    if (s.bot && this.phase === 'play' && !immediate) { s.botLeaving = true; this.broadcastState(); return; }
+    if (s.bot) BOTS_IN_USE.delete(s.name);
+    this.seats[seat] = null;
+  }
+
+  private afterMembership(joined: boolean) {
+    if (this.closed) return;
+    this.syncBots();
+    const present = this.present();
+    if (this.phase !== 'lobby' && (present.length < 2 || this.connectedHumans().length < 1)) { this.abort(); }
+    else if (this.phase === 'lobby') this.evaluate(joined);
+    this.broadcastState();
+    this.rooms.cleanup(this);
+  }
+
+  // ---------- bots (main room: one bot while a human is alone; private: host adds) ----------
+  private syncBots() {
+    if (this.kind !== 'main') return;
+    const humans = this.humans().length, bots = this.bots();
+    if (humans >= 2 && bots.length) {
+      for (const b of bots) this.removeSeat(b.seat);
+      if (this.phase === 'play' || this.phase === 'count') this.resetAfter = true; else this.resetMatch(); // new faces, new match
+    }
+    if (humans === 0) { for (const b of this.bots()) this.removeSeat(b.seat, true); this.cancelBotTimer(); return; }
+    if (humans === 1 && this.bots().length === 0 && !this.botTimer) {
+      const d = this.T.botJoinMin + Math.floor(this.rng() * (this.T.botJoinMax - this.T.botJoinMin));
+      this.botTimer = setTimeout(() => { this.botTimer = null; if (!this.closed && this.humans().length === 1 && this.bots().length === 0) this.addBot(); }, d);
+    }
+  }
+  private cancelBotTimer() { if (this.botTimer) { clearTimeout(this.botTimer); this.botTimer = null; } }
+  addBot(): boolean {
+    const i = this.free(); if (i < 0) return false;
+    const name = BOT_NAMES.find((n) => !BOTS_IN_USE.has(n)); if (!name) return false;
+    BOTS_IN_USE.add(name);
+    this.seats[i] = { seat: i, name, bot: null, botLeaving: false, conn: null, token: rid(6), username: null, grace: null, left: false, inRound: false, queue: [], held: false, tokens: 0, refilled: 0 };
+    this.seats[i]!.bot = createBot(i, 'medium', this.rng, ARENA.w, ARENA.h);
+    this.afterMembership(true);
+    return true;
+  }
+
+  // ---------- settings ----------
+  canChangeSettings() { return this.phase === 'matchEnd' || (this.phase === 'lobby' && this.roundsPlayed === 0); }
+  setSettings(seat: number, data: unknown): boolean {
+    if (this.kind !== 'private' || seat !== this.hostSeat || !this.canChangeSettings() || !data || typeof data !== 'object') return false;
+    const d = data as { size?: unknown; round?: unknown };
+    let changed = false;
+    if (d.size === 'small' || d.size === 'medium' || d.size === 'large') { this.settings.size = d.size as SizeName; changed = true; }
+    if (typeof d.round === 'number' && ROUND_CHOICES.includes(d.round)) { this.settings.round = d.round; changed = true; }
+    if (changed) this.broadcastState();
+    return changed;
+  }
+
+  // ---------- lobby / rounds ----------
+  private canStart() { return this.present().length >= 2 && this.connectedHumans().length >= 1; }
+  private evaluate(joined: boolean) {
+    if (this.phase !== 'lobby') return;
+    if (!this.canStart()) { if (this.startTimer) { clearTimeout(this.startTimer); this.startTimer = null; this.startsAt = 0; } return; }
+    if (this.startTimer && !joined) return;
+    this.scheduleStart(this.T.lobbyMs);
+  }
+  private scheduleStart(ms: number) {
+    if (this.startTimer) clearTimeout(this.startTimer);
+    this.startsAt = Date.now() + ms;
+    this.startTimer = setTimeout(() => { this.startTimer = null; this.startsAt = 0; this.beginRound(); }, ms);
+  }
+  private clearTimers() {
+    for (const t of [this.timer, this.startTimer]) if (t) clearTimeout(t);
+    this.timer = null; this.startTimer = null; this.startsAt = 0;
+  }
+  resetMatch() { this.wins.fill(0); this.totals.fill(0); this.roundsPlayed = 0; }
+  abort() {
+    this.clearTimers(); this.game = null; this.phase = 'lobby'; this.resetMatch(); this.active = [];
+    for (const s of this.seatList()) { s.inRound = false; if (s.left) this.seats[s.seat] = null; else if (s.botLeaving) { BOTS_IN_USE.delete(s.name); this.seats[s.seat] = null; } }
+    this.io.to(this.chan).emit('aborted', {});
+    if (this.canStart()) this.scheduleStart(this.T.lobbyMs);
+  }
+
+  private beginRound() {
+    if (this.closed || !this.canStart()) { this.phase = 'lobby'; this.broadcastState(); return; }
+    for (const s of this.seatList()) { if (s.botLeaving) { BOTS_IN_USE.delete(s.name); this.seats[s.seat] = null; } }
+    if (this.resetAfter) { this.resetMatch(); this.resetAfter = false; }
+    if (this.roundsPlayed === 0) { this.wins.fill(0); this.totals.fill(0); }
+    const part = this.present();
+    this.active = part.map((s) => s.seat).sort((a, b) => a - b);
+    for (const s of this.seatList()) { s.inRound = this.active.includes(s.seat); s.queue.length = 0; s.held = false; }
+    this.roundNo = this.roundsPlayed + 1;
+    this.roundTicks = Math.round((this.T.roundSecondsOverride ?? this.settings.round) * TICK_RATE);
+    this.phase = 'count'; this.goAt = Date.now() + this.T.countMs; this.log = []; this.pending = []; this.game = null;
+    this.io.to(this.chan).emit('roundStart', this.roundStartMsg());
+    this.broadcastState();
+    this.timer = setTimeout(() => this.startPlay(), this.T.countMs);
+  }
+  roundStartMsg(): RoundStart {
+    const n = Math.max(...this.active) + 1;
+    return {
+      round: this.roundNo, goAt: this.goAt, serverNow: Date.now(), roundTicks: this.roundTicks, size: this.settings.size, n, active: this.active,
+      names: this.names(), wins: [...this.wins],
+    };
+  }
+  names() { return Array.from({ length: MAX_SEATS }, (_, i) => this.seats[i]?.name ?? ''); }
+
+  private startPlay() {
+    this.timer = null;
+    if (this.present().filter((s) => s.inRound).length < 2) { this.abort(); this.broadcastState(); return; }
+    const n = Math.max(...this.active) + 1;
+    this.game = createGame({ players: n, mode: 'classic', size: this.settings.size, roundTicks: this.roundTicks, orient: 'tall' });
+    for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, 'medium', this.rng, this.game.w, this.game.h);
+    this.phase = 'play';
+    this.goAt = Math.max(this.goAt, Date.now() - 5); // clients computed ticks from the announced goAt
+    this.broadcastState();
+  }
+
+  /** called by the global loop */
+  pump(now: number) {
+    const g = this.game; if (this.phase !== 'play' || !g) return;
+    const target = Math.min(g.roundTicks, Math.floor((now - this.goAt) / TICK_MS));
+    while (g.tick < target && !g.over) this.stepOnce(g);
+    if (this.pending.length) { this.io.to(this.chan).emit('taps', this.pending); this.pending = []; }
+    if (g.over) this.endRound(g);
+  }
+
+  private stepOnce(g: Game) {
+    const t = g.tick + 1, ins: PlayerInput[] = [];
+    for (let p = 0; p < g.n; p++) {
+      const s = this.seats[p];
+      let inp: PlayerInput = { x: 0, y: 0, hold: false };
+      if (s && s.inRound) {
+        if (s.bot) {
+          const b = botStep(s.bot, g, DT);
+          if (b.hold && !s.held) { inp = { x: clampI(b.x, 0, g.w), y: clampI(b.y, 0, g.h), hold: true }; this.record(t, p, inp.x, inp.y, 0); }
+          s.held = b.hold;
+        } else if (s.held) s.held = false;
+        else {
+          const q = s.queue.shift();
+          if (q) { inp = { x: q.x, y: q.y, hold: true }; s.held = true; this.record(t, p, q.x, q.y, q.n); }
+        }
+      }
+      ins[p] = inp;
+    }
+    step(g, ins);
+  }
+  private record(t: number, p: number, x: number, y: number, n: number) { const e: TapEvent = [t, p, x, y, n]; this.log.push(e); this.pending.push(e); }
+
+  /** one tap from a human. Everything is validated by the caller; here only game rules + rate limit. */
+  tap(seat: number, x: number, y: number, n: number): boolean {
+    const s = this.seats[seat];
+    if (!s || s.bot || this.phase !== 'play' || !s.inRound || s.left || !this.game || this.game.over) return false;
+    const now = Date.now();
+    s.tokens = Math.min(TAP_BURST, s.tokens + ((now - s.refilled) / 1000) * TAP_REFILL); s.refilled = now;
+    if (s.tokens < 1) return false;
+    if (s.queue.length >= MAX_TAP_QUEUE) return false;
+    s.tokens -= 1;
+    s.queue.push({ x: clampI(x, 0, ARENA.w), y: clampI(y, 0, ARENA.h), n });
+    return true;
+  }
+
+  private endRound(g: Game) {
+    const counts = Array.from({ length: MAX_SEATS }, (_, i) => (i < g.n ? g.counts[i] : 0));
+    const res = this.scoreRound(g, counts);
+    this.phase = 'reveal'; this.game = null;
+    this.roundsPlayed++;
+    this.io.to(this.chan).emit('roundEnd', res);
+    this.broadcastState();
+    void this.applyScores(res, counts, g.cells);
+    this.timer = setTimeout(() => this.afterReveal(res.matchOver), this.T.revealMs);
+  }
+
+  /** winners, win-by, per-seat percentages, match bookkeeping */
+  scoreRound(g: Game, counts: number[]): RoundEnd {
+    const cells = g.cells, act = this.active;
+    const best = Math.max(0, ...act.map((i) => counts[i]));
+    const winners = best > 0 ? act.filter((i) => counts[i] === best) : [];
+    for (const w of winners) this.wins[w]++;
+    const pct = counts.map((c) => Math.round((c / cells) * 1000) / 10);
+    for (const i of act) this.totals[i] += (counts[i] / cells) * 100;
+    const sorted = act.map((i) => counts[i]).sort((a, b) => b - a), sum = act.reduce((a, i) => a + counts[i], 0);
+    const diff = (sorted[0] ?? 0) - (sorted[1] ?? 0);
+    const winBy = Math.round((diff / cells) * 16000); // original: pixel difference / 10 on a ~400x400 board
+    const winByPerc = sum > 0 ? Math.round((diff / sum) * 100) : 0; // original: winBy / sum * 100
+    const over = this.roundsPlayed + 1 >= MAX_ROUNDS || act.some((i) => this.wins[i] >= WINS_NEEDED);
+    return {
+      round: this.roundNo, counts, cells, pct, winners, winBy, winByPerc, wins: [...this.wins],
+      totalsPct: this.totals.map((t) => Math.round((t / Math.max(1, this.roundsPlayed + 1)) * 10) / 10), matchOver: over, active: [...act], names: this.names(),
+    };
+  }
+
+  private afterReveal(matchOver: boolean) {
+    this.timer = null;
+    for (const s of this.seatList()) {
+      s.inRound = false;
+      if (s.left) this.seats[s.seat] = null;
+      else if (s.botLeaving) { BOTS_IN_USE.delete(s.name); this.seats[s.seat] = null; }
+    }
+    if (this.present().length < 2 || this.connectedHumans().length < 1) { this.abort(); this.broadcastState(); this.rooms.cleanup(this); return; }
+    if (this.resetAfter) { this.resetMatch(); this.resetAfter = false; matchOver = false; }
+    if (matchOver) {
+      const act = this.active, bw = Math.max(...act.map((i) => this.wins[i]));
+      let cand = act.filter((i) => this.wins[i] === bw && this.seats[i]);
+      const bt = Math.max(...cand.map((i) => this.totals[i])); cand = cand.filter((i) => this.totals[i] === bt);
+      const msg: MatchEnd = {
+        winners: cand, wins: [...this.wins], avgPct: this.totals.map((t) => Math.round((t / Math.max(1, this.roundsPlayed)) * 10) / 10),
+        names: this.names(), active: [...act], nextIn: this.T.matchEndMs,
+      };
+      this.phase = 'matchEnd'; this.io.to(this.chan).emit('matchEnd', msg); this.broadcastState();
+      this.timer = setTimeout(() => { this.timer = null; this.resetMatch(); this.phase = 'lobby'; this.broadcastState(); if (this.canStart()) this.scheduleStart(1500); }, this.T.matchEndMs);
+    } else this.beginRound();
+  }
+
+  // ---------- scores (original rules, now computed here and nowhere else) ----------
+  private async applyScores(res: RoundEnd, counts: number[], cells: number) {
+    void cells;
+    const humans = this.seatList().filter((s) => !s.bot && s.username && res.active.includes(s.seat));
+    const tie = res.winBy === 0 || res.winners.length !== 1;
+    const winnerSeat = tie ? -1 : res.winners[0];
+    for (const s of humans) {
+      const u = s.username!;
+      try {
+        const row = await this.ctx.store.getUser(u); if (!row) continue;
+        const mult = s.seat === winnerSeat ? 1 + (res.winByPerc * humans.length / 2) / 100 : 1 - ((res.winByPerc / 3) / 100);
+        const score = Math.ceil(row.score * mult);
+        const rotate = !!s.conn;
+        const hs = await this.ctx.store.setScore(u, score, rotate);
+        if (s.conn) { s.conn.score = score; s.conn.socket.emit('updateUsrObj', { username: u, handshake: hs ?? row.handshake, score }); }
+        await this.rooms.streakUpdate(u, s.seat === winnerSeat, res.winBy);
+      } catch (e) { console.error('score update failed:', (e as Error).message); }
+    }
+    void counts;
+    await this.rooms.broadcastHighScores();
+  }
+
+  // ---------- chat / state ----------
+  note(text: string) { this.io.to(this.chan).emit('chatMsg', { username: 'CB', msg: text }); }
+  chat(seat: number, msg: string) {
+    const s = this.seats[seat]; if (!s || s.bot || !s.username) return;
+    const now = Date.now(), b = this.chatBucket.get(seat) ?? { t: now, n: 3 };
+    b.n = Math.min(3, b.n + (now - b.t) / 1500); b.t = now; this.chatBucket.set(seat, b);
+    if (b.n < 1) return; b.n -= 1;
+    this.io.to(this.chan).emit('chatMsg', { username: s.username, msg: msg.slice(0, CHAT_MAX) });
+  }
+
+  stateFor(conn: Conn | null): RoomState {
+    const players: PlayerInfo[] = this.present().map((s) => ({
+      seat: s.seat, name: s.name, bot: !!s.bot, connected: !!s.bot || !!s.conn, wins: this.wins[s.seat], host: s.seat === this.hostSeat,
+      watching: (this.phase === 'play' || this.phase === 'count' || this.phase === 'reveal') && !s.inRound, score: s.conn?.score,
+    }));
+    return {
+      code: this.code, kind: this.kind, phase: this.phase, you: conn ? conn.seat : -1, settings: { ...this.settings }, players, max: MAX_SEATS,
+      canAddBot: this.kind === 'private' && !this.isFull() && this.bots().length < 3, startsIn: this.startsAt ? Math.max(0, this.startsAt - Date.now()) : undefined,
+    };
+  }
+  broadcastState() {
+    for (const s of this.seatList()) if (s.conn) s.conn.socket.emit('room', this.stateFor(s.conn));
+  }
+  /** a (re)connecting client gets everything needed to draw the room right now */
+  sendFullTo(conn: Conn) {
+    conn.socket.emit('joined', { token: conn.token, seat: conn.seat, code: this.code, kind: this.kind });
+    conn.socket.emit('room', this.stateFor(conn));
+    if (this.phase === 'count' || this.phase === 'play') {
+      conn.socket.emit('roundStart', this.roundStartMsg());
+      if (this.log.length) conn.socket.emit('taps', this.log);
+    }
+    conn.socket.emit('banner', { text: BANNERS[Math.floor(Math.random() * BANNERS.length)] });
+  }
+
+  close() {
+    this.closed = true; this.clearTimers(); this.cancelBotTimer();
+    for (const s of this.seatList()) { if (s.grace) clearTimeout(s.grace); if (s.bot) BOTS_IN_USE.delete(s.name); this.rooms.unregister(s.token); }
+  }
+}
+
+const BOTS_IN_USE = new Set<string>();
+const clampI = (v: number, a: number, b: number) => Math.round(Math.min(b, Math.max(a, v)));
+
+// ---------- the room list ----------
+export class Rooms {
+  byCode = new Map<string, Room>();
+  tokens = new Map<string, { room: Room; seat: number }>();
+  streaks = new Map<string, Streak>();
+  loop: NodeJS.Timeout;
+  mainCount = 0;
+  constructor(public ctx: Omit<Ctx, 'rooms'>) {
+    (this.ctx as Ctx).rooms = this;
+    this.loop = setInterval(() => { const now = Date.now(); for (const r of this.byCode.values()) r.pump(now); }, 8);
+    this.mainRoom(); // the one main room always exists
+  }
+  private get c() { return this.ctx as Ctx; }
+  stop() { clearInterval(this.loop); for (const r of [...this.byCode.values()]) { r.close(); } this.byCode.clear(); this.tokens.clear(); }
+
+  register(token: string, room: Room, seat: number) { this.tokens.set(token, { room, seat }); }
+  unregister(token: string) { this.tokens.delete(token); }
+  find(token: string) { return this.tokens.get(token) ?? null; }
+
+  private newMain(): Room { const r = new Room(this.c, 'main-' + ++this.mainCount, 'main'); this.byCode.set(r.code, r); return r; }
+  /** the room everybody lands in: the first main room with a free seat; a new one opens automatically when all are full */
+  mainRoom(): Room {
+    for (const r of this.byCode.values()) if (r.kind === 'main' && (!r.isFull() || (r.bots().length > 0 && r.humans().length < MAX_SEATS))) return r;
+    return this.newMain();
+  }
+  createPrivate(): Room {
+    let code = ''; do { code = randomBytes(5).toString('base64url').replace(/[-_]/g, 'x').slice(0, 7).toLowerCase(); } while (this.byCode.has(code));
+    const r = new Room(this.c, code, 'private'); this.byCode.set(code, r); return r;
+  }
+  privateRoom(code: string): Room | null { const r = this.byCode.get(code); return r && r.kind === 'private' ? r : null; }
+
+  /** drop empty private rooms and surplus empty main rooms */
+  cleanup(room: Room) {
+    if (!room.isEmpty()) return;
+    if (room.kind === 'private' || (room.code !== 'main-1' && room.kind === 'main')) { room.close(); this.byCode.delete(room.code); }
+  }
+
+  // ---------- streaks + high scores (server-side now; the browser can no longer submit them) ----------
+  async streakUpdate(username: string, won: boolean, winBy: number) {
+    const st = this.streaks.get(username) ?? { cur: { games: 0, points: 0 }, top: { games: 0, points: 0 } };
+    this.streaks.set(username, st);
+    if (!won) { st.cur = { games: 0, points: 0 }; return; }
+    st.cur.games++; st.cur.points += winBy;
+    if (st.cur.games > st.top.games) {
+      st.top = { ...st.cur };
+      const row = await this.c.store.getUser(username);
+      if (row && (st.top.games > row.games || (st.top.games === row.games && st.top.points > row.points))) await this.c.store.submitStreak(username, dateLabel(), st.top.games, st.top.points);
+    }
+  }
+  streakLeft(username: string | null) { if (username) { const st = this.streaks.get(username); if (st) st.cur = { games: 0, points: 0 }; } }
+  streakOf(username: string) { return this.streaks.get(username) ?? { cur: { games: 0, points: 0 }, top: { games: 0, points: 0 } }; }
+  async broadcastHighScores() { try { this.c.io.emit('highScores', { scoreArr: await this.c.store.streaks() }); } catch { /* ignore */ } }
+}

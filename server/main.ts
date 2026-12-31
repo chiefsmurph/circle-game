@@ -1,0 +1,19 @@
+// Entry point bundled into dist/server.cjs (run by `node server.js`).
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Pool } from 'pg';
+import { createGameServer } from './index';
+import { openStore } from './store';
+
+void (async () => {
+  let cfg: ConstructorParameters<typeof Pool>[0] | null = null;
+  if (process.env.DATABASE_URL) cfg = { connectionString: process.env.DATABASE_URL, ssl: process.env.PGSSL === '1' ? { rejectUnauthorized: false } : undefined };
+  else {
+    try { const p = path.join(process.cwd(), 'config.js'); if (fs.existsSync(p)) cfg = require(p).pgConfig ?? null; } catch { cfg = null; } // gitignored; see config.example.js
+  }
+  const store = await openStore(cfg);
+  const gs = await createGameServer({ port: Number(process.env.PORT) || 5000, store, staticDir: path.join(process.cwd(), 'dist', 'client'), classicDir: path.join(process.cwd(), 'public') });
+  console.log(`circle-clash listening on ${gs.port} (store: ${store.kind})`);
+  const bye = () => { void gs.close().finally(() => process.exit(0)); };
+  process.on('SIGINT', bye); process.on('SIGTERM', bye);
+})();
