@@ -32,7 +32,6 @@ function applyLayout() {
 addEventListener('resize', () => { if (scene === 'title' || scene === 'lobby') applyLayout(); fit(); });
 addEventListener('orientationchange', () => setTimeout(() => { if (scene === 'title' || scene === 'lobby') applyLayout(); fit(); }, 200));
 fit();
-if (location.port) setInterval(() => fetch('./ping').catch(() => {}), 2000); // lets the launcher close the server when the window closes
 
 type Scene = 'title' | 'lobby' | 'count' | 'play' | 'timeup' | 'reveal' | 'matchEnd' | 'online';
 interface Player { src: Source | null; bot: Bot | null; idx: number }
@@ -498,7 +497,7 @@ async function boot() {
     ff: (sec: number) => { ff += Math.round(sec / DT); }, resetPerf: () => { perf.frames.length = 0; perf.work.length = 0; },
     perf: () => ({ n: perf.frames.length, avgFrame: perf.frames.reduce((a, b) => a + b, 0) / Math.max(1, perf.frames.length), p95Frame: pct(perf.frames, 0.95), p99Frame: pct(perf.frames, 0.99), maxFrame: Math.max(0, ...perf.frames), avgWork: perf.work.reduce((a, b) => a + b, 0) / Math.max(1, perf.work.length), p99Work: pct(perf.work, 0.99), maxWork: Math.max(0, ...perf.work) }),
     goto: (s: Scene) => setScene(s), canvas, ready: true, layout: () => layout(), geo: () => ({ ...geo }), title: () => titleRects(),
-    arena: () => ({ w: game.w, h: game.h, cells: game.cells }), online: () => online.debug(), onlineTap: (x: number, y: number) => online.tapAt(x, y),
+    arena: () => ({ w: game.w, h: game.h, cells: game.cells }), online: () => online.debug(), onlineTap: (x: number, y: number) => online.tapAt(x, y), dropSocket: () => online.dropSocket(),
   };
   requestAnimationFrame(frame);
 }

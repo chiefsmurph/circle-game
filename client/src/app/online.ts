@@ -3,7 +3,8 @@
 //  - the board is the shared engine fed with the server's tap log (tick-stamped); late packets rewind and replay
 //  - your own tap shows at once as a "ghost" circle, then the server's copy takes over
 import { balloonEase, balloonTicks, DT, MAX_ROUNDS, sizeRadius, TICK_RATE } from '../../../shared/engine/config';
-import { createGame, Game, GameEvent, step } from '../../../shared/engine/game';
+import { Game } from '../../../shared/engine/game';
+import { Sim } from './sim';
 import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES } from '../../../shared/protocol';
 import { Audio_ } from './audio';
 import { Fx } from './fx';
@@ -28,31 +29,6 @@ function btn(label: string, cls = '', sub = ''): HTMLButtonElement {
   return b;
 }
 
-/** the board as the server saw it: shared engine + the server's tick-stamped taps */
-class Sim {
-  game: Game; byTick = new Map<number, TapEvent[]>(); dirty = false; rebuilds = 0;
-  constructor(public rs: RoundStart) { this.game = this.fresh(); }
-  private fresh() { return createGame({ players: this.rs.n, mode: 'classic', size: this.rs.size, roundTicks: this.rs.roundTicks, orient: 'tall' }); }
-  add(evs: TapEvent[]) {
-    for (const e of evs) {
-      const a = this.byTick.get(e[0]); if (a) { if (a.some((x) => x[1] === e[1])) continue; a.push(e); } else this.byTick.set(e[0], [e]);
-      if (e[0] <= this.game.tick) this.dirty = true;
-    }
-  }
-  private inputs(t: number) {
-    const ins = Array.from({ length: this.rs.n }, () => ({ x: 0, y: 0, hold: false }));
-    const a = this.byTick.get(t); if (a) for (const e of a) if (e[1] < ins.length) ins[e[1]] = { x: e[2], y: e[3], hold: true };
-    return ins;
-  }
-  advance(to: number, onEv?: (e: GameEvent[]) => void) {
-    if (this.dirty) { // a packet for a tick we already drew: rewind and replay (rare: the display runs a little behind the server on purpose)
-      const t = this.game.tick; this.game = this.fresh(); this.dirty = false; this.rebuilds++;
-      while (this.game.tick < t) step(this.game, this.inputs(this.game.tick + 1));
-    }
-    to = Math.min(to, this.rs.roundTicks);
-    while (this.game.tick < to && !this.game.over) { const ev = step(this.game, this.inputs(this.game.tick + 1)); if (onEv && ev.length) onEv(ev); }
-  }
-}
 interface Streak { cur: { games: number; points: number }; top: { games: number; points: number } }
 interface ScoreRow { username: string; dateset: string; games: number; points: number }
 interface TopRow { username: string; score: number }
@@ -69,9 +45,9 @@ export class Online {
   // dom
   ui = document.getElementById('ui')!; S: Record<string, HTMLElement> = {};
   nameInput!: HTMLInputElement; nameMsg!: HTMLElement; hello!: HTMLElement;
-  shareBox!: HTMLElement; linkInput!: HTMLInputElement; shareBtn!: HTMLButtonElement; plist!: HTMLElement; status!: HTMLElement; setBox!: HTMLElement; chatBox!: HTMLElement; chatInput!: HTMLInputElement;
+  shareBox!: HTMLElement; linkInput!: HTMLElement; shareBtn!: HTMLButtonElement; plist!: HTMLElement; status!: HTMLElement; setBox!: HTMLElement; chatBox!: HTMLElement; chatInput!: HTMLInputElement;
   lobbyTitle!: HTMLElement; botBtn!: HTMLButtonElement; leaveBtn!: HTMLButtonElement; nextBox!: HTMLElement; banEl!: HTMLElement; connEl!: HTMLElement; hsBody!: HTMLElement; hsSel!: HTMLSelectElement;
-  sideL!: HTMLElement; sideR!: HTMLElement; sideChat!: HTMLElement; sideLink!: HTMLInputElement; sideInfo!: HTMLElement;
+  sideL!: HTMLElement; sideR!: HTMLElement; sideChat!: HTMLElement; sideLink!: HTMLElement; sideInfo!: HTMLElement;
   sureTimer = 0;
 
   constructor(private env: OnlineEnv) { this.build(); }
@@ -113,10 +89,9 @@ export class Online {
     this.lobbyTitle = el('h2'); this.lobbyTitle.id = 'lobby-title'; lc.appendChild(this.lobbyTitle);
     this.shareBox = el('div', 'card'); this.shareBox.style.margin = '0';
     this.shareBox.appendChild(el('h3', '', 'SEND THIS LINK TO YOUR FRIENDS'));
-    this.linkInput = el('input', 'link'); this.linkInput.type = 'text'; this.linkInput.readOnly = true; this.linkInput.id = 'share-link'; this.shareBox.appendChild(this.linkInput);
+    this.linkInput = el('div', 'linkbox'); this.linkInput.id = 'share-link'; this.shareBox.appendChild(this.linkInput);
     this.shareBtn = btn('SHARE LINK', 'yes big'); this.shareBtn.id = 'share-btn'; this.shareBox.appendChild(this.shareBtn);
     this.shareBtn.onclick = () => void this.share();
-    this.linkInput.addEventListener('focus', () => this.linkInput.select());
     lc.appendChild(this.shareBox);
     this.status = el('p'); this.status.id = 'lobby-status'; lc.appendChild(this.status);
     this.plist = el('div', 'plist'); this.plist.id = 'lobby-players'; lc.appendChild(this.plist);
@@ -136,11 +111,11 @@ export class Online {
     this.hsSel.onchange = () => { if (this.hsSel.value === 'overall') net.emit('requestTopPlayers'); else this.renderScores(); };
 
     // --- in-play bits ---
-    this.leaveBtn = el('button', '', 'x'); this.leaveBtn.id = 'leave'; this.leaveBtn.hidden = true; this.leaveBtn.setAttribute('aria-label', 'leave game'); this.ui.appendChild(this.leaveBtn);
+    this.leaveBtn = el('button', '', '\u00d7'); this.leaveBtn.id = 'leave'; this.leaveBtn.hidden = true; this.leaveBtn.setAttribute('aria-label', 'leave game'); this.ui.appendChild(this.leaveBtn);
     this.leaveBtn.onclick = () => {
       if (this.leaveBtn.classList.contains('sure')) { this.leave(); return; }
       this.leaveBtn.classList.add('sure'); this.leaveBtn.textContent = 'leave?'; clearTimeout(this.sureTimer);
-      this.sureTimer = window.setTimeout(() => { this.leaveBtn.classList.remove('sure'); this.leaveBtn.textContent = 'x'; }, 2500);
+      this.sureTimer = window.setTimeout(() => { this.leaveBtn.classList.remove('sure'); this.leaveBtn.textContent = '\u00d7'; }, 2500);
     };
     this.nextBox = el('div'); this.nextBox.id = 'next'; this.nextBox.hidden = true; this.ui.appendChild(this.nextBox);
     this.banEl = el('div'); this.banEl.id = 'banner'; this.ui.appendChild(this.banEl);
@@ -148,11 +123,10 @@ export class Online {
     // computer side panels
     this.sideL = el('div', 'side l'); this.sideL.hidden = true; this.sideL.id = 'side-left'; this.ui.appendChild(this.sideL);
     this.sideR = el('div', 'side r'); this.sideR.hidden = true; this.sideR.id = 'side-right'; this.ui.appendChild(this.sideR);
-    this.sideInfo = el('p', 'dim'); this.sideLink = el('input', 'link'); this.sideLink.type = 'text'; this.sideLink.readOnly = true;
+    this.sideInfo = el('p', 'dim'); this.sideLink = el('div', 'linkbox');
     this.sideChat = el('div', 'chat'); const sci = el('input'); sci.type = 'text'; sci.maxLength = 200; sci.placeholder = 'say something'; sci.style.fontSize = '17px';
     sci.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.sendChat(sci); });
     this.sideR.append(this.sideInfo, this.sideLink, this.sideChat, sci);
-    this.sideR.style.display = 'none';
   }
   nameMsg2!: HTMLElement;
 
@@ -165,7 +139,7 @@ export class Online {
   open(code?: string) {
     this.active = true; this.wantCode = code ?? null; this.env.goTall(true);
     this.view = 'menu'; this.room = null; this.re = null; this.sim = null; this.rs = null;
-    if (!this.started) { this.started = true; this.wire(); net.start(); } else if (!net.connected) net.socket.connect();
+    if (!this.started) { this.started = true; net.start(); this.wire(); } else if (!net.connected) net.socket.connect();
     this.show(null); this.refreshUi();
     const a = loadAccount();
     if (!net.connected) { this.status.textContent = ''; }
@@ -223,7 +197,7 @@ export class Online {
     const url = this.link; const data = { title: 'Circle Clash', text: 'Play Circle Clash with me', url };
     try { if (navigator.share && (!navigator.canShare || navigator.canShare(data))) { await navigator.share(data); return; } } catch (e) { if ((e as Error).name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(url); }
-    catch { this.linkInput.focus(); this.linkInput.select(); try { document.execCommand('copy'); } catch { /* user can copy by hand */ } }
+    catch { const r = document.createRange(); r.selectNodeContents(this.linkInput); const sel = getSelection(); sel?.removeAllRanges(); sel?.addRange(r); try { document.execCommand('copy'); } catch { /* the link is selected: copy by hand */ } }
     const old = this.shareBtn.textContent; this.shareBtn.textContent = 'COPIED!'; setTimeout(() => { this.shareBtn.textContent = old; }, 1600);
   }
   private sendChat(inp: HTMLInputElement) { const m = inp.value.trim(); if (m) { net.emit('chat', { msg: m }); inp.value = ''; } }
@@ -281,6 +255,7 @@ export class Online {
     if (!this.sim || this.sim.rs.round !== rs.round || first) { this.sim = new Sim(rs); this.ghosts = []; this.confirmed.clear(); this.shown = Array(rs.n).fill(0); }
     this.delay = Math.max(5, Math.min(16, Math.ceil((net.rtt / 2 + 45) / TICK_MS)));
     this.lastBeep = 99; this.env.fx.particles.length = 0;
+    if (this.room && this.room.phase === 'lobby') this.room = { ...this.room, phase: 'count' }; // the room update follows; do not let the stale lobby state bounce us back
     this.setView(net.serverNow() >= rs.goAt ? 'play' : 'count');
     this.refreshUi();
   }
@@ -338,14 +313,14 @@ export class Online {
     if (!r) { this.leaveBtn.hidden = true; this.nextBox.hidden = true; return; }
     const lobby = r.phase === 'lobby';
     if (lobby) { this.lobbyTitle.textContent = r.kind === 'main' ? 'MAIN ROOM' : 'PRIVATE GAME'; this.renderLobby(); this.show('scr-lobby'); if (this.view !== 'menu') this.setView('menu'); }
-    else { if (!this.S['scr-hs'].hidden) { /* keep */ } else this.show(null); if (this.view === 'menu') this.setView('wait'); }
+    else { if (!this.S['scr-hs'].hidden) { /* keep */ } else this.show(null); if (this.view === 'menu') this.setView(this.sim && this.rs ? (net.serverNow() >= this.rs.goAt ? 'play' : 'count') : 'wait'); }
     this.leaveBtn.hidden = lobby; this.renderChat(); this.renderNext();
-    const wide = innerWidth / innerHeight > 1.25 && !lobby;
+    const wide = innerWidth / innerHeight > 1.25 && !lobby && (innerWidth - Math.min(innerWidth, innerHeight * 1080 / 1920)) / 2 >= 230;
     this.sideL.hidden = !wide; this.sideR.hidden = !wide; this.layoutSides(); this.renderSide(true);
   }
   private renderLobby() {
     const r = this.room!; this.shareBox.hidden = r.kind !== 'private';
-    this.linkInput.value = this.link; this.shareBtn.textContent = typeof navigator.share === 'function' ? 'SHARE LINK' : 'COPY LINK';
+    this.linkInput.textContent = this.link; this.shareBtn.textContent = typeof navigator.share === 'function' ? 'SHARE LINK' : 'COPY LINK';
     this.plist.replaceChildren();
     for (const p of r.players) {
       const row = el('div', 'pl'); const d = el('span', 'dot'); d.style.background = COLORS[p.seat]; row.appendChild(d);
@@ -387,14 +362,15 @@ export class Online {
     const r = this.room; this.nextBox.replaceChildren();
     const show = !!r && r.kind === 'private' && this.iAmHost && this.view === 'matchEnd' && r.phase === 'matchEnd';
     this.nextBox.hidden = !show; if (!show || !r) return;
+    const cr = this.env.canvas.getBoundingClientRect(); this.nextBox.style.top = (cr.top + cr.height * 0.845) + 'px'; this.nextBox.style.bottom = 'auto';
     this.nextBox.appendChild(this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], r.settings.size, true, (v) => net.emit('settings', { size: v })));
     this.nextBox.appendChild(this.chips(ROUND_CHOICES.map((x) => [String(x), x + 's'] as [string, string]), String(r.settings.round), true, (v) => net.emit('settings', { round: Number(v) })));
   }
   private layoutSides() {
     const cw = Math.min(innerWidth, innerHeight * 1080 / 1920), side = Math.max(160, (innerWidth - cw) / 2 - 24);
     this.sideL.style.setProperty('--sw', side + 'px'); this.sideR.style.setProperty('--sw', side + 'px');
-    this.sideL.style.left = '12px'; this.sideR.style.right = '12px'; this.sideR.style.display = side >= 200 ? 'flex' : 'none';
-    this.sideInfo.textContent = this.room?.kind === 'private' ? 'Share this link:' : 'Main room'; this.sideLink.hidden = this.room?.kind !== 'private'; this.sideLink.value = this.link;
+    this.sideL.style.left = '12px'; this.sideR.style.right = '12px';
+    this.sideInfo.textContent = this.room?.kind === 'private' ? 'Share this link:' : 'Main room'; this.sideLink.hidden = this.room?.kind !== 'private'; this.sideLink.textContent = this.link;
   }
   /** names and scores beside the board on a computer */
   private renderSide(force = false) {
@@ -516,11 +492,12 @@ export class Online {
   debug() {
     const g = this.sim?.game;
     return {
-      active: this.active, view: this.view, phase: this.room?.phase ?? null, code: this.room?.code ?? null, you: this.room?.you ?? -1, players: this.room?.players.map((p) => ({ name: p.name, seat: p.seat, bot: p.bot, wins: p.wins })) ?? [],
+      active: this.active, settings: this.room?.settings ?? null, view: this.view, phase: this.room?.phase ?? null, code: this.room?.code ?? null, you: this.room?.you ?? -1, players: this.room?.players.map((p) => ({ name: p.name, seat: p.seat, bot: p.bot, wins: p.wins })) ?? [],
       tick: g?.tick ?? 0, counts: g ? Array.from(g.counts) : [], cells: g?.cells ?? 0, rebuilds: this.sim?.rebuilds ?? 0, ghosts: this.ghosts.length, delay: this.delay, rtt: net.rtt, offset: net.offset,
       re: this.re, me: this.me, desync: this.desync, rs: this.rs ? { round: this.rs.round, size: this.rs.size, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null,
     };
   }
+  dropSocket() { net.socket.io.engine?.close(); }
   tapAt(x: number, y: number) { this.env.input.mouse.queue!.push({ x, y }); }
 }
 export const _unused = { sizeRadius, DT };

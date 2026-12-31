@@ -1,3 +1,56 @@
-# circle-game
+# Circle Clash (circle-game)
 
-## a realtime html5 game using websockets
+John's original realtime game, upgraded. Same repo, same server idea, same accounts and high scores. The board is now the new one
+(shared TypeScript engine, canvas client, phone + computer layouts) and the **server owns the game**.
+
+## How it fits together
+```
+shared/engine/   the game engine (circles, ownership grid, bots, match rules) + its tests. Used by BOTH sides.
+shared/protocol.ts   message types and the original lists (bot names, bad words, banners)
+server/          express + socket.io 4 + pg. rooms.ts = rooms, rounds, bots, scoring; store.ts = Postgres / in-memory scores
+client/          the new canvas client (Vite build). online.ts = online mode, sim.ts = replay of the server's taps
+public/          John's ORIGINAL jQuery client, untouched, served at /classic/ (see "Classic" below)
+server.js        tiny launcher: runs dist/server.cjs
+test/ e2e/       server tests (vitest) and headless browser tests (Playwright)
+```
+The server steps the engine at a fixed 60 ticks per second, decides positions, ownership and the winner, and rebroadcasts every tap
+with its tick. A browser sends only taps (x, y, its own counter). It replays the same engine, shows its own tap instantly and
+reconciles; the final result and percentages always come from the server.
+
+## Run it locally
+```
+export PATH=$(ls -d ~/.nvm/versions/node/*/bin | tail -1):$PATH   # node 20+
+npm ci
+npm run build          # client -> dist/client, server -> dist/server.cjs
+npm start              # http://localhost:5000/circleclash/   (also at /)
+```
+No database needed: without `config.js` / `DATABASE_URL` the score list lives in memory. For Postgres copy `config.example.js` to
+`config.js` (gitignored) or set `DATABASE_URL` (+ `PGSSL=1`). The existing `highscores` table is used as it is; the server only runs
+`CREATE TABLE IF NOT EXISTS` and parameterised SELECT/INSERT/UPDATE.
+
+Tests: `npm test` (engine, replay, server: 2 and 6 clients, malformed/flooding/cheating, reconnect, bots, private isolation).
+Browser tests (headless, muted, never a visible window): `npm run build && npm run test:e2e` (screenshots land in `e2e-out/`).
+
+## Rules in the online game
+- PLAY ONLINE -> MAIN ROOM (one room, max 6, a second opens automatically when full) or PLAY A FRIEND (private link `?g=code`).
+- Main room: medium circles, 20 s rounds. A computer joins when a human is alone and leaves when a second human arrives.
+  Private room: no computer unless the host adds one; the host picks circle size and round time between games.
+- Rounds start by themselves with 2 or more players after 3-2-1-GO. First to 3 round wins (best of 5).
+- Joining mid-round: you watch, then play the next round. Lose the connection: you keep your seat for 20 s.
+- Names: 3 to 10 letters/numbers, remembered on the device, no password (the original handshake login underneath, same cookie).
+- Scores (the original rules, now computed by the server): winner `ceil(score * (1 + winByPerc*humans/2/100))`, everybody else
+  `ceil(score * (1 - winByPerc/3/100))`. Streak = consecutive round wins; `games` = best streak, `points` = sum of win margins in it.
+  High scores = "top streaks" (ORDER BY games, points) and "top players overall" (ORDER BY score).
+
+## Classic (/classic/)
+The original `public/` files are kept as they were and served at `/classic/`. They cannot play against this server: they speak
+socket.io 1.x and count the winner's pixels in the browser (the thing the new server will not trust). Treat `/classic/` as an archive.
+
+## Deploy (later, by hand) and rollback
+See the end of the build report; short version: on the box `git fetch && git checkout together`, `npm ci`, `npm run build`,
+`pm2 restart <the circle app only>`. Roll back with `git checkout <previous commit>`, `npm ci`, `npm run build`, `pm2 restart <app>`.
+Never `pm2 restart all`.
+
+## Android
+`android/` is the Capacitor wrapper of the old `public/` client. Its build tools (`@capacitor/*`) are devDependencies; they are not
+part of the server. Run `npx cap sync android` on a machine with Android Studio when you want to rebuild the app.
