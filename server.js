@@ -14,7 +14,6 @@ var async = require('async');
 
 
 
-console.log({ pgString });
 
 var port = process.env.PORT || 5000; // Use the port that Heroku
 const server = app.listen(port);
