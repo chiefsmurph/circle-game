@@ -3,6 +3,7 @@ import { DT, MAX_PLAYERS, MAX_ROUNDS, Orient, ROUND_OPTIONS, SIZES, Size, sizeRa
 import { createGame, Game, GameEvent, paint, PlayerInput, step } from '../../../shared/engine/game';
 import { Match, matchOver, matchWinners, newMatch, recordRound } from '../../../shared/engine/match';
 import { mulberry32 } from '../../../shared/engine/rng';
+import { partyTime } from './party';
 import { DEFAULT_SETTINGS, Settings } from '../../../shared/engine/settings';
 import { Audio_ } from './audio';
 import { Fx } from './fx';
@@ -323,6 +324,7 @@ function draw() {
 }
 function drawPointer() { if (!input.pointerSeen) return; const c = R.ctx; c.setTransform(1, 0, 0, 1, 0, 0); c.beginPath(); c.arc(input.cx, input.cy, 8, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#000'; c.stroke(); }
 
+const party = `Party every day at ${partyTime()}`;
 function drawTitle() {
   const T = titleRects(), touch = touchDev(), tall = geo.tall;
   R.logo(geo.CW / 2, tall ? 560 : 400, tall ? 1.6 : 1.0);
@@ -330,9 +332,11 @@ function drawTitle() {
   if (tall) {
     const ly = T[T.length - 1].r[1] + T[T.length - 1].r[3] + (T.length > 3 ? 100 : 150);
     wrap('Tap to drop a circle. New circles cover old ones. Most area wins.', 36).forEach((l, i) => R.text(l, geo.CW / 2, ly + i * 58, 42, '#fff', 'center', 0, 700));
+    R.text(party, geo.CW / 2, 1890, 40, '#ffe81a', 'center', 0, 700);
     if (!touch) R.text('M mute   F fullscreen   Esc back', geo.CW / 2, ly + (T.length > 3 ? 150 : 215), 38, '#9a9a9a', 'center', 0, 400);
     return;
   }
+  R.text(party, geo.CW / 2, 150, 30, '#ffe81a', 'center', 0, 700);
   R.text('Tap to drop a circle. New circles cover old ones. Most area wins.', geo.CW / 2, 872, 30, '#fff', 'center', 0, 700);
   R.text('1 play     2 play a friend     3 same screen     4 high scores     M mute     F fullscreen     Esc back', geo.CW / 2, 920, 22, '#9a9a9a', 'center', 0, 400);
 }

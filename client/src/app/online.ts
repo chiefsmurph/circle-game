@@ -3,6 +3,7 @@
 //  - the board is the shared engine fed with the server's tap log (tick-stamped); late packets rewind and replay
 //  - your own tap shows at once as a "ghost" circle, then the server's copy takes over
 import { balloonEase, DT, MAX_ROUNDS, sizeRadius, TICK_RATE } from '../../../shared/engine/config';
+import { partyLine } from './party';
 import { Game } from '../../../shared/engine/game';
 import { Sim } from './sim';
 import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES, WIN_WINDOWS, WinRow, WinWindow } from '../../../shared/protocol';
@@ -294,6 +295,7 @@ export class Online {
     this.nameMsg2.textContent = 'You were away too long. Join again.';
   }
   say(text: string) {
+    if (/^Circle Clash Party every day/.test(text)) text = partyLine();
     this.banner = text; this.banEl.textContent = text; this.banEl.style.opacity = '1';
     clearTimeout(this.bannerTimer); this.bannerTimer = window.setTimeout(() => { this.banEl.style.opacity = '0'; this.banner = ''; }, 6500);
   }
