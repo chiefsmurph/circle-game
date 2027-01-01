@@ -3,7 +3,7 @@
 // with its tick so clients replay the same engine.
 import type { Server, Socket } from 'socket.io';
 import { randomBytes } from 'node:crypto';
-import { createBot, botStep, Bot } from '../shared/engine/bot';
+import { createBot, botStep, Bot, nextSkill, START_SKILL } from '../shared/engine/bot';
 import { ARENAS, DT, MAX_ROUNDS, TICK_RATE, WINS_NEEDED } from '../shared/engine/config';
 import { createGame, Game, PlayerInput, step } from '../shared/engine/game';
 
@@ -162,6 +162,15 @@ export class Room {
     this.rooms.cleanup(this);
   }
 
+  /** how good the computer should be right now: the average of the people it is playing */
+  private botSkill() { const h = this.activeHumans().filter((s) => s.username); return h.length ? h.reduce((a, s) => a + this.rooms.skillOf(s.username!), 0) / h.length : START_SKILL; }
+  /** after a round against a computer, move each person's level toward a close game */
+  private learn(counts: number[]) {
+    const act = this.seatList().filter((s) => this.active.includes(s.seat)), bots = act.filter((s) => s.bot && !s.botLeaving); if (!bots.length) return;
+    const b = Math.max(...bots.map((s) => counts[s.seat]));
+    for (const s of act) if (!s.bot && s.username && !s.left && counts[s.seat] > 0) this.rooms.skills.set(s.username, nextSkill(this.rooms.skillOf(s.username), counts[s.seat], b));
+  }
+
   // ---------- bots (main room: one bot with one or two humans, none from three up; private: host adds) ----------
   private syncBots() {
     if (this.kind !== 'main') return;
@@ -184,7 +193,7 @@ export class Room {
     const name = BOT_NAMES.find((n) => !BOTS_IN_USE.has(n)); if (!name) return false;
     BOTS_IN_USE.add(name);
     this.seats[i] = { seat: i, name, bot: null, botLeaving: false, conn: null, token: rid(6), username: null, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], held: false, tokens: 0, refilled: 0 };
-    this.seats[i]!.bot = createBot(i, 'medium', this.rng, ARENA.w, ARENA.h);
+    this.seats[i]!.bot = createBot(i, this.botSkill(), this.rng, ARENA.w, ARENA.h);
     this.afterMembership(true);
     return true;
   }
@@ -279,7 +288,7 @@ export class Room {
     if (this.present().filter((s) => s.inRound).length < 2) { this.abort(); this.broadcastState(); return; }
     const n = Math.max(...this.active) + 1;
     this.game = createGame({ players: n, mode: 'classic', size: this.settings.size, speed: this.settings.speed, roundTicks: this.roundTicks, orient: 'tall' });
-    for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, 'medium', this.rng, this.game.w, this.game.h);
+    for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, this.botSkill(), this.rng, this.game.w, this.game.h);
     this.phase = 'play';
     this.goAt = Math.max(this.goAt, Date.now() - 5); // clients computed ticks from the announced goAt
     this.broadcastState();
@@ -332,6 +341,7 @@ export class Room {
   private endRound(g: Game) {
     const counts = Array.from({ length: MAX_SEATS }, (_, i) => (i < g.n ? g.counts[i] : 0));
     const res = this.scoreRound(g, counts);
+    this.learn(counts);
     this.phase = 'reveal'; this.game = null;
     this.roundsPlayed++;
     this.io.to(this.chan).emit('roundEnd', res);
@@ -455,6 +465,8 @@ export class Rooms {
   byCode = new Map<string, Room>();
   tokens = new Map<string, { room: Room; seat: number }>();
   streaks = new Map<string, Streak>();
+  skills = new Map<string, number>(); // computer level per person, kept while the server runs
+  skillOf(u: string) { return this.skills.get(u) ?? START_SKILL; }
   loop: NodeJS.Timeout;
   mainCount = 0;
   constructor(public ctx: Omit<Ctx, 'rooms'>) {

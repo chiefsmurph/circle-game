@@ -14,16 +14,31 @@ export const PROFILES: Record<Difficulty, Profile> = {
   hard:   { react: [0.12, 0.34], tap: [0.38, 0.72], speed: 1900, sigma: 6,  candidates: 26, mistake: 0.03, minFrac: 0.8,  fullChance: 0.9,  avoid: 0.7,  dodge: 1,    holdJitter: 0.04 },
 };
 
+/** Smooth difficulty (John 12/31: the computer matches the person). 0 = easy, 0.5 = medium, 1 = hard, 1.5 = expert (only for people who beat hard). */
+const EXPERT: Profile = { react: [0.1, 0.25], tap: [0.18, 0.38], speed: 2200, sigma: 4, candidates: 30, mistake: 0.02, minFrac: 0.85, fullChance: 0.95, avoid: 0.8, dodge: 1, holdJitter: 0.03 };
+export const MAX_SKILL = 1.5, START_SKILL = 0.4;
+export function profileFor(skill: number): Profile {
+  const L = [PROFILES.easy, PROFILES.medium, PROFILES.hard, EXPERT], x = Math.min(MAX_SKILL, Math.max(0, skill)) * 2, i = Math.min(2, Math.floor(x)), f = x - i, a = L[i], b = L[i + 1];
+  const m = (p: number, q: number) => p + (q - p) * f, m2 = (p: [number, number], q: [number, number]): [number, number] => [m(p[0], q[0]), m(p[1], q[1])];
+  return { react: m2(a.react, b.react), tap: m2(a.tap, b.tap), speed: m(a.speed, b.speed), sigma: m(a.sigma, b.sigma), candidates: Math.round(m(a.candidates, b.candidates)), mistake: m(a.mistake, b.mistake), minFrac: m(a.minFrac, b.minFrac), fullChance: m(a.fullChance, b.fullChance), avoid: m(a.avoid, b.avoid), dodge: m(a.dodge, b.dodge), holdJitter: m(a.holdJitter, b.holdJitter) };
+}
+/** new skill after a round: aims for close games that the person wins a little more often than not */
+export function nextSkill(skill: number, human: number, bot: number): number {
+  if (human + bot <= 0) return skill;
+  const margin = (human - bot) / (human + bot); return Math.min(MAX_SKILL, Math.max(0, skill + Math.min(0.25, Math.max(-0.25, (margin - 0.02) * 0.9))));
+}
+
 export interface Bot {
-  id: number; diff: Difficulty; rng: Rng;
+  id: number; diff: Difficulty; profile: Profile; rng: Rng;
   w: number; h: number; // board size this bot plays on
   x: number; y: number;
   state: 'wait' | 'move' | 'hold';
   timer: number; tx: number; ty: number; holdFor: number; held: number; dodging: boolean;
 }
 
-export function createBot(id: number, diff: Difficulty, rng: Rng, w = ARENA_W, h = ARENA_H): Bot {
-  return { id, diff, rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false };
+export function createBot(id: number, level: Difficulty | number, rng: Rng, w = ARENA_W, h = ARENA_H): Bot {
+  const diff: Difficulty = typeof level === 'number' ? (level < 0.25 ? 'easy' : level < 0.75 ? 'medium' : 'hard') : level;
+  return { id, diff, profile: typeof level === 'number' ? profileFor(level) : PROFILES[level], rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false };
 }
 
 const holdTimeFor = (g: Game, r: number) => Math.max(0, (r - g.startR) / g.growRate);
@@ -50,7 +65,7 @@ function gauss(rng: Rng) { return Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos
 
 /** pick the spot for a classic tap */
 function pickSpot(b: Bot, g: Game): void {
-  const P = PROFILES[b.diff], rng = b.rng;
+  const P = b.profile, rng = b.rng;
   let leader = -1, best = -1;
   for (let i = 0; i < g.n; i++) if (i !== b.id && g.counts[i] > best) { best = g.counts[i]; leader = i; }
   const n = rng() < P.mistake ? 1 : P.candidates;
@@ -67,7 +82,7 @@ function pickSpot(b: Bot, g: Game): void {
 }
 
 function choose(b: Bot, g: Game): void {
-  const P = PROFILES[b.diff], rng = b.rng;
+  const P = b.profile, rng = b.rng;
   let leader = -1, best = -1;
   for (let i = 0; i < g.n; i++) if (i !== b.id && g.counts[i] > best) { best = g.counts[i]; leader = i; }
   const full = rng() < P.fullChance;
@@ -92,7 +107,7 @@ function choose(b: Bot, g: Game): void {
 
 /** One human-like control step (dt seconds). Returns the same input a mouse/pad would. */
 export function botStep(b: Bot, g: Game, dt: number): PlayerInput {
-  const P = PROFILES[b.diff];
+  const P = b.profile;
   let hold = false;
   if (g.mode === 'classic') {
     // human tap rate: think, then tap (one tick down, then up). No cursor travel is shown.
