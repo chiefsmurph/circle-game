@@ -378,7 +378,7 @@ export class Room {
       };
       this.winnerSeat = cand.length === 1 && !this.seats[cand[0]]?.bot ? cand[0] : -1;
       const ws = cand.length === 1 ? this.seats[cand[0]] : null;
-      if (this.kind === 'main' && ws && !ws.bot && ws.username) this.rooms.recordWin(ws.username); // outright human wins in main rooms only
+      if (this.kind === 'main' && ws && !ws.bot && ws.username) this.rooms.recordWin(ws.username, act.filter((i) => i !== ws.seat && this.seats[i] && !this.seats[i]!.bot).length); // outright human wins in main rooms only
       this.phase = 'matchEnd'; this.io.to(this.chan).emit('matchEnd', msg); this.broadcastState();
       this.timer = setTimeout(() => { this.timer = null; this.resetMatch(); this.phase = 'lobby'; this.broadcastState(); if (this.canStart()) this.scheduleStart(1500); }, this.T.matchEndMs);
     } else this.beginRound();
@@ -499,9 +499,9 @@ export class Rooms {
     const p = this.c.store.recentWinners(win).catch(() => [] as WinRow[]);
     this.winCache.set(win, { at: now, p }); return p;
   }
-  recordWin(username: string) {
+  recordWin(username: string, beaten = 0) {
     const done = () => this.winCache.clear();
-    this.c.store.recordWin(username).then(done, (e: Error) => { console.error('could not record a win:', e.message); });
+    this.c.store.recordWin(username, undefined, beaten).then(done, (e: Error) => { console.error('could not record a win:', e.message); });
   }
 
   // ---------- streaks + high scores (server-side now; the browser can no longer submit them) ----------

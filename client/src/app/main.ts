@@ -4,6 +4,7 @@ import { createGame, Game, GameEvent, paint, PlayerInput, step } from '../../../
 import { Match, matchOver, matchWinners, newMatch, recordRound } from '../../../shared/engine/match';
 import { mulberry32 } from '../../../shared/engine/rng';
 import { partyTime } from './party';
+import { startStats } from './stats';
 import { DEFAULT_SETTINGS, Settings } from '../../../shared/engine/settings';
 import { Audio_ } from './audio';
 import { Fx } from './fx';
@@ -500,6 +501,7 @@ function frame(now: number) {
 function pct(a: number[], p: number) { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))] ?? 0; }
 
 async function boot() {
+  startStats();
   const [asfalt, frameImg] = await Promise.all([loadImg('img/asfalt-light.png'), loadImg('img/back-pattern.png'), document.fonts.load(`700 40px ${FONT}`), document.fonts.load(`400 40px ${FONT}`)]).then((r) => [r[0], r[1]] as [HTMLImageElement, HTMLImageElement]);
   setGeo(pickOrient()); fit();
   R = new Renderer(canvas, { asfalt, frame: frameImg }); input = new Input(canvas);

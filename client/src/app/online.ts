@@ -4,6 +4,7 @@
 //  - your own tap shows at once as a "ghost" circle, then the server's copy takes over
 import { balloonEase, DT, MAX_ROUNDS, sizeRadius, TICK_RATE } from '../../../shared/engine/config';
 import { partyLine } from './party';
+import { trackJoin } from './stats';
 import { Game } from '../../../shared/engine/game';
 import { Sim } from './sim';
 import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES, WIN_WINDOWS, WinRow, WinWindow } from '../../../shared/protocol';
@@ -261,7 +262,7 @@ export class Online {
     const s = net.socket;
     s.on('room', (r: RoomState) => { this.room = r; this.refreshUi(); });
     s.on('joined', (j: { token: string; code: string; kind: string }) => {
-      saveToken(j.token);
+      saveToken(j.token); trackJoin(j.kind);
       if (j.kind === 'private') { this.link = `${location.origin}${location.pathname}?g=${j.code}`; history.replaceState(null, '', `?g=${j.code}`); } else this.link = '';
     });
     s.on('roundStart', (rs: RoundStart) => this.onRoundStart(rs));

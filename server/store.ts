@@ -21,7 +21,8 @@ export interface Store {
   streaks(): Promise<StreakRow[]>;
   top(): Promise<TopRow[]>;
   /** a human won a whole match in a main room (never deletes anything) */
-  recordWin(username: string, at?: Date): Promise<void>;
+  /** beaten = how many PEOPLE were in the match besides the winner (computers never count): future crowns board */
+  recordWin(username: string, at?: Date, beaten?: number): Promise<void>;
   /** top 10 by matches won in the rolling window, ties broken by the most recent win */
   recentWinners(win: WinWindow): Promise<WinRow[]>;
   close(): Promise<void>;
@@ -55,8 +56,8 @@ export class MemoryStore implements Store {
     return this.users.filter((u) => u.games > 0).sort((a, b) => b.games - a.games || b.points - a.points).slice(0, 10)
       .map((u) => ({ username: u.username, dateset: this.dates.get(u.username) ?? 'today', games: u.games, points: u.points }));
   }
-  wins: { username: string; at: number }[] = [];
-  async recordWin(username: string, at: Date = new Date()) { this.wins.push({ username, at: at.getTime() }); }
+  wins: { username: string; at: number; beaten: number }[] = [];
+  async recordWin(username: string, at: Date = new Date(), beaten = 0) { this.wins.push({ username, at: at.getTime(), beaten }); }
   async recentWinners(win: WinWindow) {
     const since = Date.now() - WIN_WINDOW_MS[win], agg = new Map<string, WinRow & { last: number }>();
     for (const w of this.wins) if (w.at >= since) { const a = agg.get(w.username) ?? { username: w.username, wins: 0, last: 0 }; a.wins++; a.last = Math.max(a.last, w.at); agg.set(w.username, a); }
@@ -86,14 +87,15 @@ export class PgStore implements Store {
   async ensureWins() {
     try {
       await this.pool.query('CREATE TABLE IF NOT EXISTS matchwins (id serial primary key, username VARCHAR(20) not null, won_at timestamptz not null default now())');
+      await this.pool.query('ALTER TABLE matchwins ADD COLUMN IF NOT EXISTS beaten INT NOT NULL DEFAULT 0');
       await this.pool.query('CREATE INDEX IF NOT EXISTS matchwins_won_at ON matchwins (won_at)');
       this.winsOk = true;
     } catch (e) { this.winsOk = false; console.error('recent winners table unavailable, the board will be empty:', (e as { code?: string }).code ?? (e as Error).message.split('\n')[0]); }
   }
-  async recordWin(username: string, at?: Date) {
+  async recordWin(username: string, at?: Date, beaten = 0) {
     if (!this.winsOk) return;
-    if (at) await this.pool.query('INSERT INTO matchwins (username, won_at) VALUES ($1, $2)', [username, at]);
-    else await this.pool.query('INSERT INTO matchwins (username) VALUES ($1)', [username]);
+    if (at) await this.pool.query('INSERT INTO matchwins (username, won_at, beaten) VALUES ($1, $2, $3)', [username, at, beaten]);
+    else await this.pool.query('INSERT INTO matchwins (username, beaten) VALUES ($1, $2)', [username, beaten]);
   }
   async recentWinners(win: WinWindow) {
     if (!this.winsOk) return [];

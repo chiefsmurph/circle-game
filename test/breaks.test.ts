@@ -157,6 +157,7 @@ describe('recent winners', () => {
     await until(() => a.matchEnds.length > 0, 8000);
     expect(a.matchEnds[0].winners).toEqual([a.seat]);
     await until(async () => (await gs.store.recentWinners('hour')).length > 0, 3000, 'win recorded');
+    expect((gs.store as MemoryStore).wins[0].beaten).toBe(2); // two people beaten
     a.s.emit('recentWinners', { window: 'hour' });
     const got = await until(() => (a.got.recentWinners as any[] | undefined)?.[0], 3000, 'board');
     expect(got.window).toBe('hour'); expect(got.rows).toEqual([{ username: a.name, wins: 1 }]);
