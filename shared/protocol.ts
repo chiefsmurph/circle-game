@@ -17,8 +17,9 @@ export const BANNERS = ['Circle Clash Party every day at 6:30 PST'];
 
 export type SizeName = 'small' | 'medium' | 'large';
 export type SpeedName = 'slow' | 'medium' | 'fast';
-export interface RoomSettings { size: SizeName; speed: SpeedName; round: number }
-export const DEFAULT_ROOM_SETTINGS: RoomSettings = { size: 'medium', speed: 'medium', round: 15 };
+/** best: 1 = every round is its own game (the big room, always; John 12/31); 5 = first to 3 wins, at most 5 rounds (friends can choose it) */
+export interface RoomSettings { size: SizeName; speed: SpeedName; round: number; best: 1 | 5 }
+export const DEFAULT_ROOM_SETTINGS: RoomSettings = { size: 'medium', speed: 'medium', round: 15, best: 1 };
 export const ROUND_CHOICES = [10, 15, 20];
 
 export type Phase = 'lobby' | 'count' | 'play' | 'reveal' | 'matchEnd';
@@ -36,11 +37,11 @@ export interface RoomState {
   picker: number; // seat that may pick the next game's settings right now (private: the host; main room: the match winner), -1 if nobody
   startsIn?: number; // ms until the next round countdown, if scheduled
 }
-export interface RoundStart { round: number; goAt: number; serverNow: number; roundTicks: number; size: SizeName; speed: SpeedName; n: number; active: number[]; names: string[]; wins: number[] }
+export interface RoundStart { id: string; /* one per round ever played: round numbers repeat when every game is one round */ round: number; goAt: number; serverNow: number; roundTicks: number; size: SizeName; speed: SpeedName; n: number; active: number[]; names: string[]; wins: number[]; best: 1 | 5 }
 /** [tick, seat, x, y, clientSeq] */
 export type TapEvent = [number, number, number, number, number];
 export interface RoundEnd { round: number; counts: number[]; cells: number; pct: number[]; winners: number[]; winBy: number; winByPerc: number; wins: number[]; totalsPct: number[]; matchOver: boolean; active: number[]; names: string[] }
-export interface MatchEnd { winners: number[]; wins: number[]; avgPct: number[]; names: string[]; active: number[]; nextIn: number }
+export interface MatchEnd { winners: number[]; wins: number[]; avgPct: number[]; names: string[]; active: number[]; nextIn: number; best: 1 | 5 }
 
 /** recent winners board: rolling windows, top 10 by matches won in a main room */
 export const WIN_WINDOWS = ['hour', 'day', 'week', 'month'] as const;

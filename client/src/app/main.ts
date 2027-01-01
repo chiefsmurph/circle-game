@@ -12,6 +12,7 @@ import { geo, Input, setGeo, Source } from './input';
 import { COLORS, drawSymbol, NAMES } from './palette';
 import { Cursor, FONT, Renderer, YELLOW } from './render';
 import { Online } from './online';
+import { parseBeat } from './beat';
 import { noBounce } from './nobounce';
 noBounce();
 
@@ -332,7 +333,8 @@ function draw() {
 }
 function drawPointer() { if (!input.pointerSeen) return; const c = R.ctx; c.setTransform(1, 0, 0, 1, 0, 0); c.beginPath(); c.arc(input.cx, input.cy, 8, 0, 7); c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#000'; c.stroke(); }
 
-const party = `Party every day at ${partyTime()}`;
+const dare = parseBeat(location.search);
+const party = dare ? `${dare} just won. Your turn!` : `Party every day at ${partyTime()}`;
 function drawTitle() {
   const T = titleRects(), touch = touchDev(), tall = geo.tall;
   R.logo(geo.CW / 2, tall ? 560 : 400, tall ? 1.6 : 1.0);

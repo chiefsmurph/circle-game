@@ -5,9 +5,9 @@ import { MemoryStore } from '../server/store';
 import type { Timings } from '../server/rooms';
 import type { RoomState, RoundEnd, RoundStart, TapEvent, MatchEnd } from '../shared/protocol';
 
-export const FAST: Partial<Timings> = { countMs: 120, lobbyMs: 150, revealMs: 250, matchEndMs: 500, graceMs: 900, botJoinMin: 100, botJoinMax: 200, roundSecondsOverride: 1.5 };
+export const FAST: Partial<Timings> = { countMs: 120, lobbyMs: 150, revealMs: 250, matchEndMs: 500, gameEndMs: 500, gameRevealMs: 250, graceMs: 900, botJoinMin: 100, botJoinMax: 200, roundSecondsOverride: 1.5 };
 export async function startServer(t: Partial<Timings> = {}): Promise<GameServer> {
-  return createGameServer({ port: 0, host: '127.0.0.1', store: new MemoryStore(), timings: { ...FAST, ...t }, staticDir: null, classicDir: null });
+  return createGameServer({ port: 0, host: '127.0.0.1', store: new MemoryStore(), timings: { ...FAST, ...(t.matchEndMs ? { gameEndMs: t.matchEndMs } : {}), ...t }, staticDir: null, classicDir: null });
 }
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function until<T>(fn: () => T | undefined | false | null, ms = 8000, what = 'condition'): Promise<T> {
@@ -55,7 +55,8 @@ export class Client {
     if (r.res) { this.name = name; this.handshake = handshake; }
     return r;
   }
-  create() { return this.emit<{ ok: boolean; code: string; error?: string }>('play', { mode: 'create' }); }
+  /** a private game; best of 5 unless asked otherwise, because most of these tests follow several rounds */
+  async create(best: 1 | 5 = 5) { const r = await this.emit<{ ok: boolean; code: string; error?: string }>('play', { mode: 'create' }); if (r?.ok) this.s.emit('settings', { best }); return r; }
   joinCode(code: string) { return this.emit<{ ok: boolean; code: string; error?: string }>('play', { mode: 'code', code }); }
   joinMain() { return this.emit<{ ok: boolean; code: string; error?: string }>('play', { mode: 'main' }); }
   get seat() { return this.state?.you ?? -1; }

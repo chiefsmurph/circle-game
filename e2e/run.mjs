@@ -17,6 +17,7 @@ async function toLobbyAsHost(p, name, shots) {
   await p.waitDom('#share-btn');
   await p.page.waitForFunction(() => document.querySelector('#share-link').textContent.includes('?g='));
   if (shots) await p.shot(shots + '-3-share-link');
+  await p.page.click('#lobby-settings .chip[data-v="5"]'); // these checks follow a whole best-of-5 match
   return p.page.textContent('#share-link');
 }
 async function joinByLink(p, link, name, opts = {}) {
@@ -262,6 +263,7 @@ try {
     await A.page.waitForFunction(() => [...document.querySelectorAll('#lobby-players .pl')].some((r) => r.textContent.includes('COMPUTER')), null, { timeout: 8000 });
     let st = await A.online();
     ok('main room: a computer (original name COMPUTER) joins a lone human', st.players.some((p) => p.bot && p.name === 'COMPUTER') && st.code === 'main-1', JSON.stringify(st.players));
+    ok('main room: settings are start at medium / medium / 15 s', JSON.stringify(st.settings) === JSON.stringify({ size: 'medium', speed: 'medium', round: 15, best: 1 }), JSON.stringify(st.settings));
     await A.shot('main-4-lobby-waiting-with-computer');
     await A.page.waitForFunction(() => window.__cc.online().view === 'play', null, { timeout: 15000 });
     for (let i = 0; i < 14; i++) { await A.arenaTap(60 + Math.random() * 960, 60 + Math.random() * 1460); await sleep(250); }
@@ -270,7 +272,6 @@ try {
     await A.page.waitForFunction(() => { const s = window.__cc.online(); return s.players.length === 4 && s.players.filter((p) => p.bot).length === 2; }, null, { timeout: 25000 });
     st = await A.online();
     ok('main room: two people get two computers (four on the board)', st.players.filter((p) => p.bot).length === 2 && st.players.length === 4, JSON.stringify(st.players.map((p) => p.name)));
-    ok('main room: settings are start at medium / medium / 15 s', JSON.stringify(st.settings) === JSON.stringify({ size: 'medium', speed: 'medium', round: 15 }), JSON.stringify(st.settings));
     // watching: B joined mid-round or mid-match; wait until both are playing a round together
     await B.page.waitForFunction(() => { const s = window.__cc.online(); return s.view === 'play' && s.rs && s.rs.active.length === 4; }, null, { timeout: 40000 });
     await B.shot('main-6-second-human-playing');
@@ -297,12 +298,18 @@ try {
       await P.page.waitForFunction(() => window.__cc.online().view === 'play', null, { timeout: 15000 });
       let p = await at(200, 300); await P.page.mouse.move(p.x, p.y); await P.page.mouse.down(); const t0 = Date.now();
       for (let i = 0; i < 20; i++) { p = await at(200 + i * 30, 300 + i * 50); await P.page.mouse.move(p.x, p.y); await sleep(100); if (i === 10) await P.shot('hold-' + label); }
-      await sleep(1000); await P.page.waitForFunction(() => window.__cc.online().tip >= 0, null, { timeout: 4000 }).catch(() => {}); const tip = (await P.online()).tip; await P.shot('tip-2-cover-' + label); const n = taps, sec = (Date.now() - t0) / 1000; await P.page.mouse.up(); await sleep(700); const after = taps;
+      await sleep(1000); await P.page.waitForFunction(() => window.__cc.online().tip >= 0, null, { timeout: 4000 }).catch(() => {}); const sT = await P.online(), tip = sT.tip, lead = sT.counts[sT.you] >= Math.max(...sT.counts) - sT.cells * 0.02; await P.shot('tip-2-cover-' + label); const n = taps, sec = (Date.now() - t0) / 1000; await P.page.mouse.up(); await sleep(700); const after = taps;
       ok(`hold (${label}): holding unloads the stack, then keeps going as circles refill`, n >= 5 && n / sec < 5.5, `${n} in ${sec.toFixed(1)} s`);
       ok(`hold (${label}): letting go stops it`, after - n <= 1, `${after - n} more`);
-      ok(`tips (${label}): says whose circles to cover when somebody is ahead`, tip > 0, 'seat ' + tip);
+      ok(`tips (${label}): says whose circles to cover when somebody is ahead`, tip >= 0 || lead, 'seat ' + tip + (lead ? ' (this player leads)' : ''));
       await P.page.waitForFunction(() => window.__cc.online().view === 'matchEnd', null, { timeout: 120000 });
-      ok(`tips (${label}): gone for good after the first match`, (await P.page.evaluate(() => localStorage.getItem('cc.tips2Done'))) === '1');
+      ok(`tips (${label}): counted, so they stop after 3 games`, (await P.page.evaluate(() => localStorage.getItem('cc.tipGames'))) === '1');
+      const id1 = (await P.online()).rs.id; // the next game: a new, empty board, same picture as the server
+      await P.page.waitForFunction((id) => { const s = window.__cc.online(); return s.view === 'play' && s.rs.id !== id; }, id1, { timeout: 30000 });
+      const fresh = await P.online(); ok(`next game (${label}): starts on an empty board within seconds`, fresh.tick < 60, `tick ${fresh.tick}`);
+      const t1 = Date.now(); while (Date.now() - t1 < 40000) { const s = await P.online(); if (s.view === 'matchEnd' && s.rs.id !== id1) break; if (s.view === 'play' && s.stack >= 1) await P.arenaTap(60 + Math.random() * 960, 60 + Math.random() * 1460).catch(() => {}); await sleep(120); }
+      const done = await P.online(); ok(`next game (${label}): the board matches the server`, done.view === 'matchEnd' && done.desync === 0, `off by ${done.desync}`);
+      ok(`brag (${label}): the "beat me" button shows only to the winner`, done.brag === (done.me.winners.length === 1 && done.me.winners[0] === done.you), `${done.brag} winners ${done.me.winners} me ${done.you}`); await P.shot('game-over-' + label);
       ok(`hold (${label}): no page errors`, P.errs.length === 0, P.errs.join(' | ')); await P.close();
     }
   }

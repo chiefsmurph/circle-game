@@ -214,12 +214,12 @@ export class Renderer {
   }
 
   /** Online phone/computer layout (always the tall board): same strips as hudTall but with player names and only the players in this round. */
-  hudOnline(g: Game, shown: number[], round: number, wins: number[], names: string[], active: number[], muted: boolean, label: string, left: number) {
+  hudOnline(g: Game, shown: number[], round: number, wins: number[], names: string[], active: number[], muted: boolean, label: string, left: number, best = 5) {
     const c = this.ctx; c.setTransform(1, 0, 0, 1, 0, 0);
     const { ax, bw, ay, bh } = geo;
     const crit = left <= 5 && left > 0;
     this.rrect(ax + 70, 34, 270, 76, 16); c.fillStyle = 'rgba(0,0,0,0.7)'; c.fill();
-    this.text(`ROUND ${round}/5`, ax + 90, 72, 40, '#fff', 'left');
+    this.fitText(best === 1 ? 'CIRCLE CLASH' : `ROUND ${round}/5`, ax + 90, 72, 40, 232, '#fff');
     const mw = 150; // room for the round mute button in the top corner
     this.fitText(label, ax + 350 + (bw - 350 - 210 - mw) / 2, 72, 34, bw - 350 - 230 - mw, '#fff', 'center');
     const sec = crit ? left.toFixed(1) : String(Math.ceil(left));

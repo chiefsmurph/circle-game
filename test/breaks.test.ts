@@ -56,7 +56,7 @@ describe('take a break', () => {
     expect(info(a, c).watching).toBe(false);
     await tapUntilNotPlay([a], a);
     c.s.emit('break', false); await until(() => !info(a, c).onBreak, 2000);
-    await until(() => a.start && a.start.round >= 2 && a.start.active.includes(c.seat), 20000, 'c in a later round');
+    await until(() => a.ends.length >= 1 && a.start?.active.includes(c.seat), 20000, 'c in a later game');
   });
 
   it('rounds never start with no active connected human; computers alone never play', async () => {
@@ -96,7 +96,7 @@ describe('take a break', () => {
     expect(b.state!.picker).toBe(a.seat);
     a.s.emit('break', true);
     await until(() => b.state!.picker === -1 && info(b, a).onBreak === true, 2000, 'pick lost');
-    await b.waitPhase('lobby', 9000); // after the match end the room goes to the lobby; no round without a second active player... c and b are active, so a round follows
+    await until(() => b.start!.active.includes(b.seat) && !b.start!.active.includes(a.seat), 9000, 'the next game starts without a');
   }, 30000);
 
   it('reconnecting during a break keeps the break', async () => {

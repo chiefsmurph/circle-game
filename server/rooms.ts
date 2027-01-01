@@ -16,11 +16,11 @@ import {
 import { dateLabel, Store } from './store';
 
 export interface Timings {
-  countMs: number; lobbyMs: number; revealMs: number; matchEndMs: number; breakMs: number; winnersCacheMs: number; botJoinMin: number; botJoinMax: number; graceMs: number;
+  countMs: number; lobbyMs: number; revealMs: number; matchEndMs: number; gameEndMs: number; gameRevealMs: number; breakMs: number; winnersCacheMs: number; botJoinMin: number; botJoinMax: number; graceMs: number;
   /** tests only: shorten rounds (seconds) regardless of the room setting */
   roundSecondsOverride?: number;
 }
-export const DEFAULT_TIMINGS: Timings = { countMs: 3000, lobbyMs: 6000, revealMs: 6500, matchEndMs: 25000, breakMs: 600_000, winnersCacheMs: 5000, botJoinMin: 400, botJoinMax: 2900, graceMs: GRACE_MS };
+export const DEFAULT_TIMINGS: Timings = { countMs: 3000, lobbyMs: 6000, revealMs: 6500, matchEndMs: 25000, gameEndMs: 7000, gameRevealMs: 3600, breakMs: 600_000, winnersCacheMs: 5000, botJoinMin: 400, botJoinMax: 2900, graceMs: GRACE_MS };
 
 export interface Streak { cur: { games: number; points: number }; top: { games: number; points: number } }
 export interface Ctx { io: Server; store: Store; timings: Timings; rooms: Rooms }
@@ -68,6 +68,7 @@ export class Room {
   gameId = rid(6);
   spread = 0.15; // this game's amount of randomness in the computers' tapping speed
   filling = false;
+  picked = false; // somebody chose the next game's settings on this end screen
   winnerSeat = -1; // main room, after a match: the human who won it picks the next game's settings
   resetAfter = false; // a bot left mid-round: start a fresh match after this round
   rng = mulberry32((Date.now() & 0xffffff) | 1);
@@ -243,15 +244,22 @@ export class Room {
   canChangeSettings() { return this.phase === 'matchEnd' || (this.phase === 'lobby' && this.roundsPlayed === 0); }
   setSettings(seat: number, data: unknown): boolean {
     if (seat < 0 || seat !== this.picker() || !data || typeof data !== 'object') return false;
-    const d = data as { size?: unknown; speed?: unknown; round?: unknown };
+    const d = data as { size?: unknown; speed?: unknown; round?: unknown; best?: unknown };
     let changed = false;
     if (d.size === 'small' || d.size === 'medium' || d.size === 'large') { this.settings.size = d.size as SizeName; changed = true; }
     if (d.speed === 'slow' || d.speed === 'medium' || d.speed === 'fast') { this.settings.speed = d.speed; changed = true; }
     if (typeof d.round === 'number' && ROUND_CHOICES.includes(d.round)) { this.settings.round = d.round; changed = true; }
-    if (changed) this.broadcastState();
+    if ((d.best === 1 || d.best === 5) && this.kind === 'private') { this.settings.best = d.best; changed = true; }
+    if (changed) { this.picked = true; this.broadcastState(); }
     return changed;
   }
 
+  /** big room: nobody picked, so the next game is a surprise, never the same as the one just played */
+  private surprise() {
+    const pick = <T,>(xs: readonly T[]) => xs[Math.floor(this.rng() * xs.length)]!, was = this.settings;
+    let s = was; while (s.size === was.size && s.speed === was.speed && s.round === was.round) s = { ...was, size: pick(['small', 'medium', 'large'] as const), speed: pick(['slow', 'medium', 'fast'] as const), round: pick(ROUND_CHOICES) };
+    this.settings = s;
+  }
   // ---------- lobby / rounds ----------
   private canStart() { return this.playable().length >= 2 && this.connectedHumans().length >= 1; }
   private evaluate(joined: boolean) {
@@ -295,8 +303,8 @@ export class Room {
   roundStartMsg(): RoundStart {
     const n = Math.max(...this.active) + 1;
     return {
-      round: this.roundNo, goAt: this.goAt, serverNow: Date.now(), roundTicks: this.roundTicks, size: this.settings.size, speed: this.settings.speed, n, active: this.active,
-      names: this.names(), wins: [...this.wins],
+      id: `${this.gameId}-${this.roundNo}`, round: this.roundNo, goAt: this.goAt, serverNow: Date.now(), roundTicks: this.roundTicks, size: this.settings.size, speed: this.settings.speed, n, active: this.active,
+      names: this.names(), wins: [...this.wins], best: this.settings.best,
     };
   }
   names() { return Array.from({ length: MAX_SEATS }, (_, i) => this.seats[i]?.name ?? ''); }
@@ -372,7 +380,7 @@ export class Room {
     this.io.to(this.chan).emit('roundEnd', res);
     this.broadcastState();
     void this.applyScores(res, counts, g.cells);
-    this.timer = setTimeout(() => this.afterReveal(res.matchOver), this.T.revealMs);
+    this.timer = setTimeout(() => this.afterReveal(res.matchOver), this.settings.best === 1 ? this.T.gameRevealMs : this.T.revealMs);
   }
 
   /** remember how each person played, for grouping similar people later */
@@ -393,7 +401,7 @@ export class Room {
     const diff = (sorted[0] ?? 0) - (sorted[1] ?? 0);
     const winBy = Math.round((diff / cells) * 16000); // original: pixel difference / 10 on a ~400x400 board
     const winByPerc = sum > 0 ? Math.round((diff / sum) * 100) : 0; // original: winBy / sum * 100
-    const over = this.roundsPlayed + 1 >= MAX_ROUNDS || act.some((i) => this.wins[i] >= WINS_NEEDED);
+    const over = this.settings.best === 1 || this.roundsPlayed + 1 >= MAX_ROUNDS || act.some((i) => this.wins[i] >= WINS_NEEDED);
     return {
       round: this.roundNo, counts, cells, pct, winners, winBy, winByPerc, wins: [...this.wins],
       totalsPct: this.totals.map((t) => Math.round((t / Math.max(1, this.roundsPlayed + 1)) * 10) / 10), matchOver: over, active: [...act], names: this.names(),
@@ -413,15 +421,20 @@ export class Room {
       const act = this.active, bw = Math.max(...act.map((i) => this.wins[i]));
       let cand = act.filter((i) => this.wins[i] === bw && this.seats[i]);
       const bt = Math.max(...cand.map((i) => this.totals[i])); cand = cand.filter((i) => this.totals[i] === bt);
+      const quick = this.settings.best === 1; this.picked = false;
       const msg: MatchEnd = {
         winners: cand, wins: [...this.wins], avgPct: this.totals.map((t) => Math.round((t / Math.max(1, this.roundsPlayed)) * 10) / 10),
-        names: this.names(), active: [...act], nextIn: this.T.matchEndMs,
+        names: this.names(), active: [...act], nextIn: quick ? this.T.gameEndMs : this.T.matchEndMs, best: this.settings.best,
       };
       this.winnerSeat = cand.length === 1 && !this.seats[cand[0]]?.bot ? cand[0] : -1;
       const ws = cand.length === 1 ? this.seats[cand[0]] : null;
       if (this.kind === 'main' && ws && !ws.bot && ws.username) this.rooms.recordWin(ws.username, act.filter((i) => i !== ws.seat && this.seats[i] && !this.seats[i]!.bot).length); // outright human wins in main rooms only
       this.phase = 'matchEnd'; this.io.to(this.chan).emit('matchEnd', msg); this.broadcastState();
-      this.timer = setTimeout(() => { this.timer = null; this.resetMatch(); this.phase = 'lobby'; this.broadcastState(); if (this.canStart()) this.scheduleStart(1500); }, this.T.matchEndMs);
+      this.timer = setTimeout(() => {
+        this.timer = null; this.resetMatch(); if (this.kind === 'main' && !this.picked) this.surprise();
+        if (quick && this.canStart()) { this.beginRound(); return; } // straight into the next game
+        this.phase = 'lobby'; this.broadcastState(); if (this.canStart()) this.scheduleStart(1500);
+      }, msg.nextIn);
     } else this.beginRound();
   }
 

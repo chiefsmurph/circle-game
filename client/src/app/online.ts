@@ -14,6 +14,7 @@ import { Fx } from './fx';
 import { geo, Input } from './input';
 import { forgetHandshake, loadAccount, loadToken, net, rememberedName, saveAccount, saveToken, Account } from './net';
 import { COLORS, drawSymbol, NAMES } from './palette';
+import { beatLink, parseBeat } from './beat';
 import { leaderToCover, tipsFinished, tipsOn } from './tips';
 import { Renderer, YELLOW } from './render';
 
@@ -47,6 +48,7 @@ export class Online {
   sim: Sim | null = null; view: View = 'menu'; viewT = 0; delay = 6; shown: number[] = []; seq = 0; ghosts: Ghost[] = []; confirmed = new Map<number, number>();
   active = false; started = false; connLost = false; lastBeep = 99; desync = 0; lastSide = 0;
   chat: { u: string; m: string }[] = []; scores: ScoreRow[] = []; top: TopRow[] = [];
+  beat = parseBeat(location.search); brag!: HTMLButtonElement; sideBrag!: HTMLButtonElement;
   stack = STACK; emptyT = 0; tipSeat = -1; tipT = 0;
   banner = ''; bannerTimer = 0; link = ''; streak: Streak = { cur: { games: 0, points: 0 }, top: { games: 0, points: 0 } }; wantCode: string | null = null;
   // dom
@@ -140,7 +142,8 @@ export class Online {
     const drow = el('div', 'row'); this.dockInput = el('input'); this.dockInput.type = 'text'; this.dockInput.maxLength = 200; this.dockInput.placeholder = 'say something'; this.dockInput.id = 'dock-input'; this.dockInput.autocomplete = 'off';
     this.dockInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.sendChat(this.dockInput); });
     this.dockBreak = btn('TAKE A BREAK', 'ghost'); this.dockBreak.id = 'dock-break'; this.dockBreak.onclick = () => net.emit('break', true);
-    drow.append(this.dockInput, this.dockBreak); this.dock.append(this.dockLog, drow);
+    this.brag = btn('', 'yes'); this.brag.id = 'brag'; this.brag.hidden = true; this.brag.onclick = () => void this.bragNow(this.brag);
+    drow.append(this.dockInput, this.dockBreak); this.dock.append(this.brag, this.dockLog, drow);
     const relayout = () => { if (this.active && this.room) this.refreshUi(); };
     addEventListener('resize', relayout); window.visualViewport?.addEventListener('resize', relayout); window.visualViewport?.addEventListener('scroll', relayout);
     this.nextBox = el('div'); this.nextBox.id = 'next'; this.nextBox.hidden = true; this.ui.appendChild(this.nextBox);
@@ -153,7 +156,8 @@ export class Online {
     this.sideChat = el('div', 'chat'); const sci = el('input'); sci.type = 'text'; sci.maxLength = 200; sci.placeholder = 'say something'; sci.style.fontSize = '17px';
     sci.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.sendChat(sci); });
     this.sideBreak = btn('TAKE A BREAK', 'ghost'); this.sideBreak.id = 'side-break'; this.sideBreak.hidden = true; this.sideBreak.onclick = () => net.emit('break', true);
-    this.sideR.append(this.sideInfo, this.sideLink, this.sideChat, sci, this.sideBreak);
+    this.sideBrag = btn('', 'yes'); this.sideBrag.id = 'side-brag'; this.sideBrag.hidden = true; this.sideBrag.onclick = () => void this.bragNow(this.sideBrag);
+    this.sideR.append(this.sideInfo, this.sideLink, this.sideBrag, this.sideChat, sci, this.sideBreak);
   }
   private want: 'main' | 'friend' | 'code' | null = null;
   nameMsg2!: HTMLElement; meLine!: HTMLElement; reEvents: TapEvent[] = []; simCountsAtEnd: number[] = [];
@@ -225,6 +229,14 @@ export class Online {
   exit() { this.active = false; this.show(null); this.leaveBtn.hidden = true; this.nextBox.hidden = true; this.sideL.hidden = this.sideR.hidden = true; if (this.room) net.emit('leaveRoom'); saveToken(null); this.room = null; this.env.goTall(false); this.env.exit(); }
   escape() { if (this.room) this.leave(); else this.exit(); }
 
+  /** this game is over and I won it alone */
+  private myWin() { const m = this.me, you = this.room?.you ?? -1; return m && m.best === 1 && this.view === 'matchEnd' && m.winners.length === 1 && m.winners[0] === you; }
+  private async bragNow(b: HTMLButtonElement) {
+    if (!this.myWin() || !this.acct) return;
+    const url = beatLink(location.origin, location.pathname, this.acct.username), text = "I just won Circle Clash. Bet you can't beat me.";
+    try { if (navigator.share) { await navigator.share({ title: 'Circle Clash', text, url }); return; } } catch (e) { if ((e as Error).name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(`${text} ${url}`); b.textContent = 'COPIED!'; } catch { b.textContent = url; }
+  }
   private async share() {
     const url = this.link; const data = { title: 'Circle Clash', text: 'Play Circle Clash with me', url };
     try { if (navigator.share && (!navigator.canShare || navigator.canShare(data))) { await navigator.share(data); return; } } catch (e) { if ((e as Error).name === 'AbortError') return; }
@@ -307,9 +319,9 @@ export class Online {
 
   private setView(v: View) { this.view = v; this.viewT = 0; }
   private onRoundStart(rs: RoundStart) {
-    const first = !this.rs || this.rs.round !== rs.round;
+    const first = !this.rs || this.rs.id !== rs.id;
     this.rs = rs; this.re = null; this.me = null;
-    if (!this.sim || this.sim.rs.round !== rs.round || first) { this.sim = new Sim(rs); this.ghosts = []; this.confirmed.clear(); this.shown = Array(rs.n).fill(0); }
+    if (!this.sim || this.sim.rs.id !== rs.id || first) { this.sim = new Sim(rs); this.ghosts = []; this.confirmed.clear(); this.shown = Array(rs.n).fill(0); }
     this.delay = Math.max(5, Math.min(16, Math.ceil((net.rtt / 2 + 45) / TICK_MS)));
     this.lastBeep = 99; this.env.fx.particles.length = 0;
     if (this.room && this.room.phase === 'lobby') this.room = { ...this.room, phase: 'count' }; // the room update follows; do not let the stale lobby state bounce us back
@@ -394,6 +406,7 @@ export class Online {
   }
   /** phones: chat + TAKE A BREAK under the match-end screen; the picker box sits right above it. Computers keep the side panel and the 68% spot. */
   private layoutDock() {
+    const w = this.myWin(); for (const b of [this.brag, this.sideBrag]) { const t = 'SEND A FRIEND: BEAT ME'; if (b.hidden === !!w) { b.hidden = !w; b.textContent = t; } }
     const r = this.room, cr = this.env.canvas.getBoundingClientRect();
     const show = !!r && this.view === 'matchEnd' && r.phase === 'matchEnd' && !this.onBreak && !this.wide;
     if (this.dock.hidden === show) this.dock.hidden = !show;
@@ -429,13 +442,14 @@ export class Online {
       this.setBox.appendChild(el('h3', '', 'CIRCLE SIZE')); this.setBox.appendChild(this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], sz, host, (v) => net.emit('settings', { size: v })));
       this.setBox.appendChild(el('h3', '', 'SPEED')); this.setBox.appendChild(this.chips([['slow', 'SLOW'], ['medium', 'MEDIUM'], ['fast', 'FAST']], r.settings.speed, host, (v) => net.emit('settings', { speed: v })));
       this.setBox.appendChild(el('h3', '', 'ROUND TIME')); this.setBox.appendChild(this.chips(ROUND_CHOICES.map((x) => [String(x), x + 's'] as [string, string]), String(rd), host, (v) => net.emit('settings', { round: Number(v) })));
+      this.setBox.appendChild(el('h3', '', 'A GAME IS')); this.setBox.appendChild(this.chips([['1', 'ONE ROUND'], ['5', 'BEST OF 5']], String(r.settings.best), host, (v) => net.emit('settings', { best: Number(v) })));
       if (!host) this.setBox.appendChild(el('p', 'dim', 'The host picks the settings.'));
       const bot = r.players.find((p) => p.bot);
       if (host) {
         this.botBtn = btn(bot ? 'REMOVE THE COMPUTER' : 'ADD A COMPUTER', 'ghost'); this.botBtn.id = 'bot-btn'; this.botBtn.disabled = !bot && !r.canAddBot;
         this.botBtn.onclick = () => net.emit(bot ? 'removeBot' : 'addBot'); this.setBox.appendChild(this.botBtn);
       }
-    } else this.setBox.appendChild(el('p', 'dim', `${sz} circles, ${r.settings.speed} speed, ${rd} seconds. First to 3 wins. The winner picks the next game.`));
+    } else this.setBox.appendChild(el('p', 'dim', `${sz} circles, ${r.settings.speed} speed, ${rd} seconds. Every round is its own game. The winner picks the next one.`));
   }
   private chips(opts: [string, string][], cur: string, enabled: boolean, onPick: (v: string) => void) {
     const row = el('div', 'chips');
@@ -457,7 +471,7 @@ export class Online {
     const show = !!r && this.view === 'matchEnd' && r.phase === 'matchEnd' && r.picker >= 0;
     this.nextBox.hidden = !show; if (!show || !r) return;
     const mine = r.picker === r.you, who = r.players.find((p) => p.seat === r.picker)?.name ?? '';
-    this.nextBox.appendChild(el('h3', 'pick', mine ? 'YOU PICK THE NEXT GAME' : `${who} is picking the next game`));
+    this.nextBox.appendChild(el('h3', 'pick', mine ? 'YOU PICK THE NEXT GAME (or it is random)' : `${who} is picking the next game`));
     const row = (label: string, chips: HTMLElement) => { const d = el('div', 'nrow'); d.appendChild(el('span', 'nl', label)); d.appendChild(chips); this.nextBox.appendChild(d); };
     row('SIZE', this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], r.settings.size, mine, (v) => net.emit('settings', { size: v })));
     row('SPEED', this.chips([['slow', 'SLOW'], ['medium', 'MEDIUM'], ['fast', 'FAST']], r.settings.speed, mine, (v) => net.emit('settings', { speed: v })));
@@ -508,7 +522,7 @@ export class Online {
       c.save(); c.beginPath(); c.rect(geo.ax, geo.ay, geo.bw, geo.bh); c.clip(); c.globalAlpha = 0.1 + 0.07 * (1 - ph);
       R.text(String(Math.ceil(left)), geo.CW / 2, geo.ay + geo.bh / 2, 700 + 120 * (1 - ph), '#ff3b3b', 'center', 0); c.restore();
     }
-    if (!over) R.hudOnline(g, this.shown, rs.round, this.re?.wins ?? rs.wins, rs.names, rs.active, this.env.audio.muted, `${rs.size.toUpperCase()}  ${rs.speed.toUpperCase()}  ${Math.round(rs.roundTicks / TICK_RATE)}s`, left);
+    if (!over) R.hudOnline(g, this.shown, rs.round, this.re?.wins ?? rs.wins, rs.names, rs.active, this.env.audio.muted, `${rs.size.toUpperCase()}  ${rs.speed.toUpperCase()}  ${Math.round(rs.roundTicks / TICK_RATE)}s`, left, rs.best);
     if (this.view === 'count') this.drawCount();
     else if (this.view === 'timeup') R.text('TIME!', geo.CW / 2, geo.CH / 2, 200, '#fff', 'center', 50);
     else if (this.view === 'reveal') this.drawReveal();
@@ -553,7 +567,9 @@ export class Online {
     const { R } = this.env, c = R.ctx, left = (this.rs!.goAt - net.serverNow()) / 1000;
     const n = Math.ceil(left), label = n > 0 ? String(Math.min(3, n)) : 'GO!', f = n > 0 ? 1 - (left % 1 || 1) : -left, s = 1 + 0.5 * Math.pow(1 - Math.min(1, Math.max(0, f) * 2.2), 2);
     c.save(); c.translate(geo.CW / 2, geo.CH / 2); c.scale(s, s); R.text(label, 0, 0, 300, n > 0 ? '#fff' : YELLOW, 'center', 40); c.restore();
-    R.text(`ROUND ${this.rs!.round}`, geo.CW / 2, geo.CH / 2 - 230, 54, '#fff', 'center', 0);
+    const q = this.rs!; // what this game is like: it changes every time
+    if (q.best === 1) R.fitText(`${q.size.toUpperCase()} CIRCLES, ${q.speed.toUpperCase()} SPEED, ${Math.round(q.roundTicks / TICK_RATE)} SECONDS`, geo.CW / 2, geo.CH / 2 - 230, 54, geo.bw - 60, YELLOW, 'center');
+    else R.text(`ROUND ${q.round}`, geo.CW / 2, geo.CH / 2 - 230, 54, '#fff', 'center', 0);
     if (!this.rs!.active.includes(this.room?.you ?? -1)) this.rrectBanner('WATCHING - you play next round');
     else if (tipsOn()) {
       R.rrect(geo.ax + 40, geo.CH / 2 + 215, geo.bw - 80, 250, 24); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
@@ -565,7 +581,7 @@ export class Online {
   private drawReveal() {
     const { R } = this.env, c = R.ctx, re = this.re!; c.setTransform(1, 0, 0, 1, 0, 0);
     const T = 2.4, k = Math.min(1, this.viewT / T), e = 1 - Math.pow(1 - k, 3), done = this.viewT > T;
-    R.text(`ROUND ${re.round} / ${MAX_ROUNDS}`, geo.CW / 2, 170, 42, '#fff', 'center', 0, 400);
+    if (this.rs?.best !== 1) R.text(`ROUND ${re.round} / ${MAX_ROUNDS}`, geo.CW / 2, 170, 42, '#fff', 'center', 0, 400);
     const names = re.names, act = re.active;
     if (done) {
       const w = re.winners, t = w.length ? w.map((i) => names[i]).join(' + ') + (w.length > 1 ? ' TIE' : ' WINS') : 'NOBODY SCORED';
@@ -591,23 +607,24 @@ export class Online {
     const dk = this.mlay.docked; // phones: compact, chat sits under it
     const tie = m.winners.length > 1, col = tie ? '#fff' : COLORS[m.winners[0]];
     c.save(); R.fitText(tie ? 'DRAW!' : `${m.names[m.winners[0]]} WINS!`, geo.CW / 2, dk ? 205 : 225, (dk ? 92 : 104) + Math.sin(this.viewT * 4) * 3, 980, col, 'center'); c.restore();
-    R.text(tie ? m.winners.map((i) => m.names[i]).join(' + ') : 'MATCH WINNER', geo.CW / 2, dk ? 275 : 318, dk ? 36 : 40, '#fff', 'center', 0, 400);
+    const one = m.best === 1, line = this.beat && this.myWin() ? `YOU WON TOO. TELL ${this.beat.toUpperCase()}!` : tie ? m.winners.map((i) => m.names[i]).join(' + ') : one ? '' : 'MATCH WINNER';
+    R.text(line, geo.CW / 2, dk ? 275 : 318, dk ? 36 : 40, '#fff', 'center', 0, 400);
     const act = m.active, cols = Math.min(3, act.length), cw = 1000 / cols, y0 = dk ? 355 : 420, rowH = dk ? 235 : 300;
     act.forEach((i, k) => {
       const x = 40 + (k % cols) * cw + cw / 2, y = y0 + Math.floor(k / cols) * rowH, win = m.winners.includes(i);
       if (dk) {
         c.save(); if (win) { c.shadowColor = COLORS[i]; c.shadowBlur = 30; } c.beginPath(); c.arc(x, y + 20, win ? 36 : 28, 0, 7); c.fillStyle = COLORS[i]; c.fill(); c.restore();
         drawSymbol(c, i, x, y + 20, win ? 13 : 10, 'rgba(255,255,255,0.8)', 4);
-        R.text(String(m.wins[i]), x, y + 84, win ? 62 : 52, '#fff', 'center', win ? 20 : 0);
+        R.text(one ? `${m.avgPct[i]!.toFixed(1)}%` : String(m.wins[i]), x, y + 84, win ? 62 : 52, '#fff', 'center', win ? 20 : 0);
         R.fitText(m.names[i], x, y + 136, 34, cw - 24, '#fff', 'center');
-        R.text(`${m.avgPct[i].toFixed(1)}%`, x, y + 176, 32, '#aaa', 'center', 0, 400);
+        if (!one) R.text(`${m.avgPct[i].toFixed(1)}%`, x, y + 176, 32, '#aaa', 'center', 0, 400);
         return;
       }
       c.save(); if (win) { c.shadowColor = COLORS[i]; c.shadowBlur = 30; } c.beginPath(); c.arc(x, y + 20, win ? 40 : 32, 0, 7); c.fillStyle = COLORS[i]; c.fill(); c.restore();
       drawSymbol(c, i, x, y + 20, win ? 14 : 11, 'rgba(255,255,255,0.8)', 4);
-      R.text(String(m.wins[i]), x, y + 100, win ? 78 : 64, '#fff', 'center', win ? 24 : 0);
+      R.text(one ? `${m.avgPct[i]!.toFixed(1)}%` : String(m.wins[i]), x, y + 100, win ? 78 : 64, '#fff', 'center', win ? 24 : 0);
       R.fitText(m.names[i], x, y + 160, 38, cw - 24, '#fff', 'center');
-      R.text(`${m.avgPct[i].toFixed(1)}%`, x, y + 210, 38, '#aaa', 'center', 0, 400);
+      if (!one) R.text(`${m.avgPct[i].toFixed(1)}%`, x, y + 210, 38, '#aaa', 'center', 0, 400);
     });
     const namesBottom = y0 + (Math.ceil(act.length / cols) - 1) * rowH + (dk ? 200 : 230);
     const secs = Math.max(0, Math.ceil(m.nextIn / 1000 - (performance.now() - this.meAt) / 1000));
@@ -622,7 +639,7 @@ export class Online {
     return {
       active: this.active, settings: this.room?.settings ?? null, view: this.view, phase: this.room?.phase ?? null, code: this.room?.code ?? null, you: this.room?.you ?? -1, players: this.room?.players.map((p) => ({ name: p.name, seat: p.seat, bot: p.bot, wins: p.wins })) ?? [],
       tick: g?.tick ?? 0, counts: g ? Array.from(g.counts) : [], cells: g?.cells ?? 0, rebuilds: this.sim?.rebuilds ?? 0, ghosts: this.ghosts.length, delay: this.delay, rtt: net.rtt, offset: net.offset,
-      re: this.re, me: this.me, tip: this.tipSeat, stack: this.stack, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null, onBreak: this.onBreak, lay: this.layDebug(), chatFocus: document.activeElement === this.dockInput || document.activeElement === this.chatInput, dockValue: this.dockInput.value,
+      re: this.re, me: this.me, tip: this.tipSeat, stack: this.stack, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, brag: !this.brag.hidden || !this.sideBrag.hidden, rs: this.rs ? { id: this.rs.id, round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null, onBreak: this.onBreak, lay: this.layDebug(), chatFocus: document.activeElement === this.dockInput || document.activeElement === this.chatInput, dockValue: this.dockInput.value,
     };
   }
   /** px geometry of everything on the match-end screen, for the overlap checks */

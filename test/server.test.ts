@@ -111,7 +111,7 @@ describe('rooms', () => {
     expect([...codes]).toEqual(['main-1']);
     const c7 = await mk(); const r7 = await c7.joinMain(); expect(r7.code).toBe('main-2');
     const c8 = await mk(); expect((await c8.joinMain()).code).toBe('main-2');
-    expect(c7.state!.settings).toEqual({ size: 'medium', speed: 'medium', round: 15 });
+    expect(c7.state!.settings).toEqual({ size: 'medium', speed: 'medium', round: 15, best: 1 });
   });
 
   it('main room: computers fill the board to four, one steps out per person, none from four people up, all gone when it empties', async () => {
@@ -157,17 +157,17 @@ describe('rooms', () => {
   });
 
   it('settings: host picks between games only; non-hosts cannot, and nobody can in the main room before a match is won', async () => {
-    const a = await mk(), b = await mk(); const { code } = await a.create(); await b.joinCode(code);
+    const a = await mk(), b = await mk(); const { code } = await a.create(1); await b.joinCode(code);
     b.s.emit('settings', { size: 'large', speed: 'fast', round: 20 }); await sleep(100);
-    expect(a.state!.settings).toEqual({ size: 'medium', speed: 'medium', round: 15 });
+    expect(a.state!.settings).toEqual({ size: 'medium', speed: 'medium', round: 15, best: 1 });
     a.s.emit('settings', { size: 'large', speed: 'fast', round: 20 }); await until(() => a.state!.settings.size === 'large' && a.state!.settings.round === 20, 2000);
     a.s.emit('settings', { size: 'huge', speed: 'warp', round: 7 }); await sleep(100);
-    expect(a.state!.settings).toEqual({ size: 'large', speed: 'fast', round: 20 });
+    expect(a.state!.settings).toEqual({ size: 'large', speed: 'fast', round: 20, best: 1 });
     await a.waitPhase('play'); a.s.emit('settings', { size: 'small', speed: 'slow', round: 10 }); await sleep(100);
     expect(a.state!.settings.size).toBe('large'); // not during a match
     const m1 = await mk(), m2 = await mk(); await m1.joinMain(); await m2.joinMain();
     m1.s.emit('settings', { size: 'small', speed: 'slow', round: 10 }); await sleep(100);
-    expect(m1.state!.settings).toEqual({ size: 'medium', speed: 'medium', round: 15 });
+    expect(m1.state!.settings).toEqual({ size: 'medium', speed: 'medium', round: 15, best: 1 });
   });
 
   it('main room: the human who wins the match picks the next game, only then, and an empty room goes back to medium', async () => {
@@ -177,11 +177,19 @@ describe('rooms', () => {
     expect(a.state!.picker).toBe(a.seat);
     b.s.emit('settings', { size: 'large' }); await sleep(60); expect(a.state!.settings.size).toBe('medium'); // not the winner
     a.s.emit('settings', { size: 'large', speed: 'fast', round: 10 });
-    await until(() => b.state!.settings.speed === 'fast', 400, 'picked'); expect(b.state!.settings).toEqual({ size: 'large', speed: 'fast', round: 10 });
+    await until(() => b.state!.settings.speed === 'fast', 400, 'picked'); expect(b.state!.settings).toEqual({ size: 'large', speed: 'fast', round: 10, best: 1 });
     await until(() => b.start?.round === 1 && b.start.size === 'large' && b.start.speed === 'fast', 6000, 'next game uses them');
     a.s.emit('settings', { size: 'small' }); await sleep(60); expect(b.state!.settings.size).toBe('large'); expect(b.state!.picker).toBe(-1);
     for (const x of [a, b, c]) x.s.emit('leaveRoom'); await sleep(200);
-    const d = await mk(); await d.joinMain(); await until(() => d.state, 2000); expect(d.state!.settings).toEqual({ size: 'medium', speed: 'medium', round: 15 });
+    const d = await mk(); await d.joinMain(); await until(() => d.state, 2000); expect(d.state!.settings).toEqual({ size: 'medium', speed: 'medium', round: 15, best: 1 });
+  }, 40000);
+
+  it('big room: every round is its own game; when nobody picks, the next one is a surprise; the big room can never be best of 5', async () => {
+    const a = await mk(), b = await mk(), c = await mk(), d = await mk(); for (const x of [a, b, c, d]) await x.joinMain(); // four people: no computer, nobody taps
+    const seen: string[] = [];
+    for (let i = 1; i <= 5; i++) { await until(() => a.matchEnds.length >= i, 9000, 'game ' + i); expect(a.ends.length).toBe(i); expect(a.ends[i - 1]!.matchOver).toBe(true); expect(a.matchEnds[i - 1]!.best).toBe(1); seen.push(JSON.stringify(a.state!.settings)); }
+    for (let i = 1; i < seen.length; i++) expect(seen[i]).not.toBe(seen[i - 1]);
+    a.s.emit('settings', { best: 5 }); await sleep(80); expect(a.state!.settings.best).toBe(1);
   }, 40000);
 
   it('watching: joining mid-round you watch, then play the next round', async () => {
