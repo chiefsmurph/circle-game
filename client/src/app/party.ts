@@ -12,4 +12,4 @@ export function nextParty(now = new Date()): Date {
 export function partyTime(tz?: string, now = new Date()): string {
   try { return new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(nextParty(now)).replace(/\s/g, ' '); } catch { return '6:30 PM Pacific'; }
 }
-export const partyLine = (tz?: string, now?: Date) => `Circle Clash Party every day at ${partyTime(tz, now)}`;
+export const partyLine = (tz?: string, now?: Date) => `Circle Battle Party every day at ${partyTime(tz, now)}`;

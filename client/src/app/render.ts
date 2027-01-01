@@ -127,13 +127,13 @@ export class Renderer {
     this.text(label, x + w / 2, y + h / 2 - (sub ? size * 0.28 : 0), size, '#000', 'center');
     if (sub) this.text(sub, x + w / 2, y + h / 2 + size * 0.62, Math.max(16, size * 0.42), '#333', 'center', 0, 400);
   }
-  /** the original logo: three flat circles (blue, green, orange on top) with CIRCLE above and CLASH below in white typewriter */
+  /** the original logo: three flat circles (blue, green, orange on top) with CIRCLE above and BATTLE below in white typewriter */
   logo(cx: number, cy: number, k = 1) {
     const c = this.ctx; c.save(); c.translate(cx, cy); c.scale(k, k);
     const disc = (x: number, y: number, r: number, col: string) => { c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = col; c.fill(); };
     disc(-95, -25, 125, LOGO.blue); disc(55, 55, 135, LOGO.green); disc(55, -60, 75, LOGO.orange);
     this.text('CIRCLE', 0, -135, 118, '#fff', 'center', 0, 700);
-    this.text('CLASH', 0, 150, 118, '#fff', 'center', 0, 700);
+    this.text('BATTLE', 0, 150, 108, '#fff', 'center', 0, 700);
     c.restore();
   }
   vignette(strength: number) {
@@ -219,7 +219,7 @@ export class Renderer {
     const { ax, bw, ay, bh } = geo;
     const crit = left <= 5 && left > 0;
     this.rrect(ax + 70, 34, 270, 76, 16); c.fillStyle = 'rgba(0,0,0,0.7)'; c.fill();
-    this.fitText(best === 1 ? 'CIRCLE CLASH' : `ROUND ${round}/5`, ax + 90, 72, 40, 232, '#fff');
+    this.fitText(best === 1 ? 'CIRCLE BATTLE' : `ROUND ${round}/5`, ax + 90, 72, 40, 232, '#fff');
     const mw = 150; // room for the round mute button in the top corner
     this.fitText(label, ax + 350 + (bw - 350 - 210 - mw) / 2, 72, 34, bw - 350 - 230 - mw, '#fff', 'center');
     const sec = crit ? left.toFixed(1) : String(Math.ceil(left));

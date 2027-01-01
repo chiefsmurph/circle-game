@@ -1,4 +1,4 @@
-# Circle Clash (circle-game)
+# Circle Battle (circle-game)
 
 John's original realtime game, upgraded. Same repo, same server idea, same accounts and high scores. The board is now the new one
 (shared TypeScript engine, canvas client, phone + computer layouts) and the **server owns the game**.

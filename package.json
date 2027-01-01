@@ -1,7 +1,7 @@
 {
   "name": "circle-game",
   "version": "2.0.0",
-  "description": "Circle Clash online: John's original game, upgraded (server-owned board, shared engine, rooms, private games)",
+  "description": "Circle Battle online: John's original game, upgraded (server-owned board, shared engine, rooms, private games)",
   "main": "server.js",
   "private": true,
   "scripts": {

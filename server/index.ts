@@ -1,4 +1,4 @@
-// Circle Clash server: express (static files) + socket.io (the game). Start with `node server.js`.
+// Circle Battle server: express (static files) + socket.io (the game). Start with `node server.js`.
 import express from 'express';
 import http from 'node:http';
 import path from 'node:path';

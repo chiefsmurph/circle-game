@@ -18,9 +18,9 @@ function chart(days: PlayStats['days']): string {
 
 export function statsPage(s: PlayStats, playing: number): string {
   const rows = (Object.keys(LABEL) as PlayWindow[]).map((k) => `<tr><th>${LABEL[k]}</th><td>${s.windows[k].games}</td><td class="hi">${s.windows[k].withPeople}</td><td>${s.windows[k].players}</td></tr>`).join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Circle Clash numbers</title>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Circle Battle numbers</title>
 <style>body{margin:0;background:#640001;color:#fff;font:17px/1.45 'Courier New',monospace;overscroll-behavior:none}main{max-width:640px;margin:auto;padding:24px 16px}h1{font-size:26px;margin:0 0 4px}h2{font-size:17px;margin:30px 0 6px}p{margin:6px 0;color:#e8cfcf;font-size:15px}table{width:100%;border-collapse:collapse;margin-top:18px}th,td{padding:11px 4px;border-bottom:1px solid rgba(255,255,255,.22);text-align:right;font-variant-numeric:tabular-nums}th:first-child{text-align:left}thead th{font-size:13px;color:#e8cfcf;vertical-align:bottom}td{font-size:22px;font-weight:700}.hi{color:#ffe81a}svg{width:100%;height:auto;display:block}line{stroke:rgba(255,255,255,.4)}.a{fill:#d98a8a}.b{fill:#ffe81a}text{fill:#fff;font-size:12px}.d{fill:#e8cfcf;font-size:13px}.k{display:inline-block;width:12px;height:12px;margin:0 6px 0 0}</style></head>
-<body><main><h1>Circle Clash numbers</h1><p>${playing} playing right now</p>
+<body><main><h1>Circle Battle numbers</h1><p>${playing} playing right now</p>
 <table><thead><tr><th></th><th>games</th><th>2+ people</th><th>players</th></tr></thead><tbody>${rows}</tbody></table>
 <h2>Games per day, last 30 days</h2>${chart(s.days)}
 <p><span class="k" style="background:#d98a8a"></span>all games &nbsp; <span class="k" style="background:#ffe81a"></span>2 or more people</p>

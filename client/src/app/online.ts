@@ -85,7 +85,7 @@ export class Online {
 
     // --- choose ---
     const c = this.screen('scr-choose'), cc = el('div', 'card'); c.appendChild(cc);
-    cc.appendChild(el('h2', '', 'CIRCLE CLASH'));
+    cc.appendChild(el('h2', '', 'CIRCLE BATTLE'));
     this.hello = el('p', 'dim'); cc.appendChild(this.hello);
     const mr = btn('PLAY', '', 'one big room, jump right in'); mr.id = 'choose-main'; cc.appendChild(mr);
     const fr = btn('PLAY A FRIEND', '', 'a private game: share a link'); fr.id = 'choose-friend'; cc.appendChild(fr);
@@ -233,12 +233,12 @@ export class Online {
   private myWin() { const m = this.me, you = this.room?.you ?? -1; return m && m.best === 1 && this.view === 'matchEnd' && m.winners.length === 1 && m.winners[0] === you; }
   private async bragNow(b: HTMLButtonElement) {
     if (!this.myWin() || !this.acct) return;
-    const url = beatLink(location.origin, location.pathname, this.acct.username), text = "I just won Circle Clash. Bet you can't beat me.";
-    try { if (navigator.share) { await navigator.share({ title: 'Circle Clash', text, url }); return; } } catch (e) { if ((e as Error).name === 'AbortError') return; }
+    const url = beatLink(location.origin, location.pathname, this.acct.username), text = "I just won Circle Battle. Bet you can't beat me.";
+    try { if (navigator.share) { await navigator.share({ title: 'Circle Battle', text, url }); return; } } catch (e) { if ((e as Error).name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(`${text} ${url}`); b.textContent = 'COPIED!'; } catch { b.textContent = url; }
   }
   private async share() {
-    const url = this.link; const data = { title: 'Circle Clash', text: 'Play Circle Clash with me', url };
+    const url = this.link; const data = { title: 'Circle Battle', text: 'Play Circle Battle with me', url };
     try { if (navigator.share && (!navigator.canShare || navigator.canShare(data))) { await navigator.share(data); return; } } catch (e) { if ((e as Error).name === 'AbortError') return; }
     try { await navigator.clipboard.writeText(url); }
     catch { const r = document.createRange(); r.selectNodeContents(this.linkInput); const sel = getSelection(); sel?.removeAllRanges(); sel?.addRange(r); try { document.execCommand('copy'); } catch { /* the link is selected: copy by hand */ } }
@@ -311,7 +311,7 @@ export class Online {
     this.nameMsg2.textContent = 'You were away too long. Join again.';
   }
   say(text: string) {
-    if (/^Circle Clash Party every day/.test(text)) text = partyLine();
+    if (/^Circle (Battle|Clash) Party every day/.test(text)) text = partyLine();
     this.banner = text; this.banEl.textContent = text; this.banEl.style.opacity = '1';
     clearTimeout(this.bannerTimer); this.bannerTimer = window.setTimeout(() => { this.banEl.style.opacity = '0'; this.banner = ''; }, 6500);
   }

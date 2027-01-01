@@ -13,7 +13,7 @@ export const BAD_WORDS = ['fuck', 'cock', 'pus', 'dick', 'bastard', 'cunt', 'ass
 /** original bot names (first one is the classic "COMPUTER") */
 export const BOT_NAMES = ['COMPUTER', 'manik', 'turnip', 'nashua', 'remla', 'tarren', 'zenbot', 'durnery', 'ronad', 'tona', 'tempest', 'larry', 'karalata', 'lucy'];
 /** original banner messages ("saySomething") */
-export const BANNERS = ['Circle Clash Party every day at 6:30 PST'];
+export const BANNERS = ['Circle Battle Party every day at 6:30 PST'];
 
 export type SizeName = 'small' | 'medium' | 'large';
 export type SpeedName = 'slow' | 'medium' | 'fast';
