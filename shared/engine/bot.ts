@@ -1,5 +1,6 @@
 import { ARENA_H, ARENA_W, CELL, DT, EMPTY } from './config';
 import { Game, PlayerInput } from './game';
+import { refillRate, STACK } from './stack';
 import { Rng } from './rng';
 
 export type Difficulty = 'easy' | 'medium' | 'hard';
@@ -18,9 +19,11 @@ export const PROFILES: Record<Difficulty, Profile> = {
 const EXPERT: Profile = { react: [0.1, 0.25], tap: [0.18, 0.38], speed: 2200, sigma: 4, candidates: 30, mistake: 0.02, minFrac: 0.85, fullChance: 0.95, avoid: 0.8, dodge: 1, holdJitter: 0.03 };
 /** below easy: taps anywhere, for somebody brand new */
 const BEGINNER: Profile = { ...PROFILES.easy, tap: [1.6, 2.8], sigma: 60, candidates: 1, mistake: 1 };
-export const MIN_SKILL = -0.5, MAX_SKILL = 1.5, START_SKILL = 0.1;
+/** -0.5 taps anywhere; down to -1 it is also slower */
+const RANDOM = -0.5;
+export const MIN_SKILL = -1, MAX_SKILL = 1.5, START_SKILL = 0.1;
 export function profileFor(skill: number): Profile {
-  const L = [BEGINNER, PROFILES.easy, PROFILES.medium, PROFILES.hard, EXPERT], x = (Math.min(MAX_SKILL, Math.max(MIN_SKILL, skill)) - MIN_SKILL) * 2, i = Math.min(3, Math.floor(x)), f = x - i, a = L[i], b = L[i + 1];
+  const L = [BEGINNER, PROFILES.easy, PROFILES.medium, PROFILES.hard, EXPERT], x = (Math.min(MAX_SKILL, Math.max(RANDOM, skill)) - RANDOM) * 2, i = Math.min(3, Math.floor(x)), f = x - i, a = L[i], b = L[i + 1];
   const m = (p: number, q: number) => p + (q - p) * f, m2 = (p: [number, number], q: [number, number]): [number, number] => [m(p[0], q[0]), m(p[1], q[1])];
   return { react: m2(a.react, b.react), tap: m2(a.tap, b.tap), speed: m(a.speed, b.speed), sigma: m(a.sigma, b.sigma), candidates: Math.round(m(a.candidates, b.candidates)), mistake: m(a.mistake, b.mistake), minFrac: m(a.minFrac, b.minFrac), fullChance: m(a.fullChance, b.fullChance), avoid: m(a.avoid, b.avoid), dodge: m(a.dodge, b.dodge), holdJitter: m(a.holdJitter, b.holdJitter) };
 }
@@ -34,35 +37,31 @@ export function nextSkill(skill: number, human: number, bot: number): number {
 export type Habit = 'even' | 'hunter' | 'settler' | 'closer';
 export const HABITS: Habit[] = ['hunter', 'settler', 'closer'];
 const TASTE: Record<Habit, { lead: number; rival: number; empty: number }> = { even: { lead: 1.1, rival: 1, empty: 1 }, hunter: { lead: 2, rival: 0.9, empty: 0.7 }, settler: { lead: 0.9, rival: 0.8, empty: 1.35 }, closer: { lead: 1.4, rival: 1.1, empty: 0.9 } };
-/** Tapping speed compared with the people: a closer holds back, then goes hard at the end. Balanced so all three win rounds (test/skill.test.ts) */
-export const TUNE = { hunter: 1.1, settler: 1.1, early: 0.85, late: 1.2 };
-export const pace = (h: Habit, done: number) => (h === 'hunter' ? TUNE.hunter : h === 'settler' ? TUNE.settler : h === 'closer' ? (done < 0.62 ? TUNE.early : TUNE.late) : 1);
+/** What each habit does with its stack (share of it kept for the end, and how full it lets the stack get before spending). Balanced in test/skill.test.ts */
+export const SPEND: Record<Habit, { keep: number; burstAt: number }> = { even: { keep: 1, burstAt: 1 }, settler: { keep: 0, burstAt: 1 }, hunter: { keep: 1.5, burstAt: 3 }, closer: { keep: 2.9, burstAt: 3.8 } };
 
-/** Tapping speed is separate from how smart a computer is (John 12/31): it follows the people's taps per second, live, inside the round. */
-export const START_RATE = 1.5, MIN_RATE = 0.7, MAX_RATE = 9, RATE_WINDOW = 2;
-/** how far above or below the people the computers may tap; drawn once per game, so some games are tight and some are wild (John 12/31) */
+/** How much of their stack the people use (1 = never let it sit full). The computers keep to the same pace, so a brand-new person who taps
+ *  once a second is not buried (John 12/31). `usual` = last round; it follows what happens now within a second or two. */
+export const START_USE = 0.8, MIN_USE = 0.25;
+export const nextUse = (use: number, full: boolean, dt = DT) => use + ((full ? 0 : 1) - use) * dt / 1.5;
+/** how far above or below the people the computers may go; drawn once per game, so some games are tight and some are wild (John 12/31) */
 export const MIN_SPREAD = 0.05, MAX_SPREAD = 0.35;
 export const gameSpread = (rng: Rng) => MIN_SPREAD + (MAX_SPREAD - MIN_SPREAD) * rng();
-/** a person's taps per second right now: the last 2 s, leaning on their usual speed only while the round is younger than that */
-export function tapRate(tapTicks: number[], tick: number, usual: number): number {
-  const now = tick * DT, n = tapTicks.reduce((a, t) => a + (now - t * DT <= RATE_WINDOW ? 1 : 0), 0), w = 0.6 * Math.max(0, 1 - now / RATE_WINDOW);
-  return (n + usual * w) / (Math.min(now, RATE_WINDOW) + w || 1);
-}
 
 export interface Bot {
   id: number; diff: Difficulty; profile: Profile; habit: Habit; rng: Rng;
   w: number; h: number; // board size this bot plays on
   x: number; y: number;
   state: 'wait' | 'move' | 'hold';
-  /** the people's taps per second, kept up to date by the server (undefined = the level's own speed); `near` = this round's bit above or below it; `due` = progress to the next tap */
-  rate?: number; near: number; due: number; spread: number; mid: number; goal: number; // `near` drifts toward `goal`, a new one every second or two, always inside mid +- spread
+  /** limited circles: `use` = how much of their stack the people use (set by the server every tick; undefined = offline, no stack); `near` = this computer's bit above or below it, drifting toward `goal` inside mid +- spread; `stack` = circles it has; `gap` = time to its next one in a burst */
+  use?: number; stack: number; gap: number; spending: boolean; smart: number; near: number; spread: number; mid: number; goal: number;
   timer: number; tx: number; ty: number; holdFor: number; held: number; dodging: boolean;
 }
 
 export function createBot(id: number, level: Difficulty | number, rng: Rng, w = ARENA_W, h = ARENA_H, habit: Habit = 'even', spread = 0.15): Bot {
   const diff: Difficulty = typeof level === 'number' ? (level < 0.25 ? 'easy' : level < 0.75 ? 'medium' : 'hard') : level;
-  const low = typeof level === 'number' && level < 0 ? Math.max(level, MIN_SKILL) * 0.5 : 0; // a touch slower than a brand-new person
-  return { id, diff, habit, profile: typeof level === 'number' ? profileFor(level) : PROFILES[level], rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false, near: 1 + low + (2 * rng() - 1) * spread, spread, mid: 1 + low, goal: 1 + low + (2 * rng() - 1) * spread, due: 0.3 + 0.7 * rng() };
+  const low = typeof level === 'number' && level < 0 ? Math.max(level, MIN_SKILL) * 0.6 : 0; // a touch slower than a brand-new person
+  return { id, diff, habit, profile: typeof level === 'number' ? profileFor(level) : PROFILES[level], rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false, near: 1 + low + (2 * rng() - 1) * spread, spread, mid: 1 + low, goal: 1 + low + (2 * rng() - 1) * spread, stack: STACK, gap: 0.3 + 0.7 * rng(), spending: true, smart: typeof level === 'number' ? Math.min(1, Math.max(0, level + 0.5)) : 1 };
 }
 
 const holdTimeFor = (g: Game, r: number) => Math.max(0, (r - g.startR) / g.growRate);
@@ -134,17 +133,18 @@ export function botStep(b: Bot, g: Game, dt: number): PlayerInput {
   const P = b.profile;
   let hold = false;
   if (g.mode === 'classic') {
-    if (b.rate !== undefined && b.spread > 0) { // each computer's own randomness, moving as the game goes on
-      if (b.rng() < dt / 1.5) b.goal = b.mid + (2 * b.rng() - 1) * b.spread;
-      b.near += (b.goal - b.near) * Math.min(1, dt * 2.5);
-    }
-    if (b.rate !== undefined) { // follow the people: speeding up counts from the very next tick
-      b.due -= dt * Math.min(MAX_RATE, Math.max(MIN_RATE, b.rate) * b.near * pace(b.habit, g.tick / g.roundTicks));
-      if (b.state !== 'hold' && b.due <= 0) { pickSpot(b, g); b.state = 'hold'; hold = true; b.due = 0.7 + 0.6 * b.rng(); } else b.state = 'wait';
+    if (b.use !== undefined) {
+      if (b.spread > 0) { if (b.rng() < dt / 1.5) b.goal = b.mid + (2 * b.rng() - 1) * b.spread; b.near += (b.goal - b.near) * Math.min(1, dt * 2.5); }
+      b.stack = Math.min(STACK, b.stack + refillRate(g.counts[b.id]! / g.cells) * Math.min(1, Math.max(MIN_USE, b.use) * b.near) * dt); // never more than a person can have
+      b.gap -= dt; b.state = 'wait';
+      // the end: late enough that nobody covers it, early enough that the circles still grow
+      const left = (g.roundTicks - g.tick) * dt, end = left < g.fillTicks * dt + 0.9, H = SPEND[b.habit], keep = end ? 0 : H.keep * b.smart, at = end ? 1 : Math.max(keep + 1, H.burstAt * b.smart);
+      if (b.stack >= at) b.spending = true; else if (b.stack < keep + 1) b.spending = false;
+      if (b.spending && b.stack >= 1 && b.gap <= 0) { pickSpot(b, g); hold = true; b.stack -= 1; b.gap = (0.14 + 0.3 * b.rng()) * (2 - b.smart); }
       return { x: b.x, y: b.y, hold };
     }
     // human tap rate: think, then tap (one tick down, then up). No cursor travel is shown.
-    if (b.state === 'hold') { b.state = 'wait'; b.timer = (P.tap[0] + (P.tap[1] - P.tap[0]) * b.rng()) / pace(b.habit, g.tick / g.roundTicks); }
+    if (b.state === 'hold') { b.state = 'wait'; b.timer = P.tap[0] + (P.tap[1] - P.tap[0]) * b.rng(); }
     else { b.timer -= dt; if (b.timer <= 0) { pickSpot(b, g); b.state = 'hold'; hold = true; } }
     return { x: b.x, y: b.y, hold };
   }

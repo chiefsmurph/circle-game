@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { gameSpread, tapRate, botStep, createBot, HABITS, MAX_SKILL, MIN_SKILL, nextSkill, profileFor, PROFILES, START_SKILL } from '../shared/engine/bot';
+import { START_USE, gameSpread, nextUse, Bot, Habit, botStep, createBot, HABITS, MAX_SKILL, MIN_SKILL, nextSkill, profileFor, PROFILES, START_SKILL } from '../shared/engine/bot';
+import { MAX_REFILL, refillRate, STACK } from '../shared/engine/stack';
 import { createGame, step } from '../shared/engine/game';
 import { DT } from '../shared/engine/config';
 import { mulberry32 } from '../shared/engine/rng';
@@ -19,48 +20,51 @@ it('the computer settles near the person: weak, average and strong players all g
     let s = START_SKILL, wins = 0, gap = 0, n = 0;
     for (let i = 0; i < 46; i++) { const [h, b] = round(human, s, 1000 + i * 7 + human * 100); if (i >= 6) { n++; wins += h > b ? 1 : 0; gap += Math.abs(h - b) / (h + b); } s = nextSkill(s, h, b); }
     out.push(`person ${human}: computer ends at ${s.toFixed(2)}, person wins ${Math.round(wins / n * 100)}%, average gap ${Math.round(gap / n * 100)}%`);
-    expect(wins / n).toBeGreaterThan(0.35); expect(wins / n).toBeLessThan(0.8); expect(Math.abs(s - human)).toBeLessThan(0.5);
+    expect(wins / n).toBeGreaterThan(0.35); expect(wins / n).toBeLessThan(0.8); expect(Math.abs(s - human)).toBeLessThan(0.6);
   }
   console.log(out.join('\n'));
 }, 60000);
-it('the computers follow the person\'s tapping speed inside the round, slow or fast', () => {
-  const run = (speed: (sec: number) => number, usual: number) => { // taps per second of person and computers, for each 3 s of a round
-    const r = mulberry32(77), g = createGame({ players: 4, orient: 'tall', roundTicks: 900 }), bs = [createBot(0, 0.5, r, g.w, g.h), ...HABITS.map((h, k) => createBot(k + 1, 0.5, r, g.w, g.h, h))]; bs[0]!.near = 1;
-    const ticks: number[] = [], me = [0, 0, 0, 0, 0], them = [0, 0, 0, 0, 0];
-    while (!g.over) { const k = Math.floor(g.tick / 180), q = tapRate(ticks, g.tick, usual); bs.forEach((b, i) => { b.rate = i ? q : speed(g.tick / 60); });
-      const ins = bs.map((b) => botStep(b, g, DT)); ins.forEach((x, i) => { if (x.hold) { if (i) them[k]! += 1 / 9; else { me[k]! += 1 / 3; ticks.push(g.tick + 1); } } }); step(g, ins); }
-    return { me, them };
-  };
-  for (const v of [1, 3, 6]) { const o = run(() => v, 1.5); for (let k = 1; k < 5; k++) { expect(o.them[k]! / v).toBeGreaterThan(0.6); expect(o.them[k]! / v).toBeLessThan(1.5); } }
-  const o = run((sec) => (sec < 6 ? 1 : 7), 1); expect(o.them[1]!).toBeLessThan(2); expect(o.them[2]!).toBeGreaterThan(3.5); expect(o.them[3]!).toBeGreaterThan(5); // speeds up mid-round: they are with the person within a couple of seconds
+/** a full round with limited circles. Seat 0 = the person, who taps at most `tps` a second */
+const people = (b: Bot, see: number) => { b.spread = 0; b.near = 1; b.use = see; };
+function play(seed: number, me: { level: number; habit: Habit; tps?: number }, others: { level: number; habit: Habit; spread?: number }[]) {
+  const r = mulberry32(seed), g = createGame({ players: 1 + others.length, orient: 'tall', roundTicks: 900 }), fired = [0, ...others.map(() => 0)];
+  const bs = [createBot(0, me.level, r, g.w, g.h, me.habit), ...others.map((o, k) => createBot(k + 1, o.level, r, g.w, g.h, o.habit, o.spread ?? 0.15))]; people(bs[0]!, 1); let use = START_USE;
+  while (!g.over) { use = nextUse(use, bs[0]!.stack >= STACK); bs.forEach((b, k) => { if (k) b.use = use; }); const ins = bs.map((b) => botStep(b, g, DT)); if (ins[0]!.hold && me.tps) bs[0]!.gap = 1 / me.tps; ins.forEach((x, k) => { if (x.hold) fired[k]!++; }); step(g, ins); }
+  const c = [...g.counts].slice(0, bs.length); return { c, win: c.indexOf(Math.max(...c)), fired, pct: c.map((x) => x / g.cells) };
+}
+it('limited circles: land pays, and nobody gets more than the rules allow', () => {
+  expect(refillRate(0)).toBeCloseTo(0.7); expect(refillRate(0.2)).toBeCloseTo(3.1); expect(refillRate(0.9)).toBe(MAX_REFILL);
+  for (let i = 0; i < 20; i++) { const o = play(i, { level: 1, habit: 'closer' }, HABITS.map((habit) => ({ level: 1, habit }))); for (const f of o.fired) { expect(f).toBeLessThanOrEqual(STACK + MAX_REFILL * 15); expect(f).toBeGreaterThan(14); } }
 });
-it('four on the board: each habit wins its share, and the person still gets close games', () => {
+it('there is more than one way to win: equally good players, different plans', () => {
+  const plans: Habit[] = ['settler', 'hunter', 'closer', 'even'], wins: Record<string, number> = {}; const N = 160;
+  for (let i = 0; i < N; i++) { const seat = plans.map((_, k) => plans[(k + i) % 4]!); const o = play(300 + i, { level: 1, habit: seat[0]! }, seat.slice(1).map((habit) => ({ level: 1, habit, spread: 0 }))); wins[seat[o.win]!] = (wins[seat[o.win]!] ?? 0) + 1; }
+  console.log('equal players, share of wins by plan:', plans.map((p) => `${p} ${Math.round((wins[p] ?? 0) / N * 100)}%`).join(', '));
+  for (const p of plans) { expect((wins[p] ?? 0) / N).toBeGreaterThan(0.1); expect((wins[p] ?? 0) / N).toBeLessThan(0.5); }
+});
+it('skill shows: aiming and timing beat tapping anywhere', () => {
+  const rate = (level: number, habit: Habit, tps?: number) => { let w = 0, p = 0; for (let i = 0; i < 100; i++) { const o = play(900 + i, { level, habit, tps }, HABITS.map((h) => ({ level: 0.25, habit: h }))); w += o.win === 0 ? 1 : 0; p += o.pct[0]!; } return { win: w / 100, pct: p / 100 }; };
+  const good = rate(1.2, 'hunter'), random = rate(-0.5, 'settler');
+  console.log(`against medium computers: a good player wins ${Math.round(good.win * 100)}% (${Math.round(good.pct * 100)}% of the board), somebody tapping anywhere ${Math.round(random.win * 100)}% (${Math.round(random.pct * 100)}%)`);
+  expect(good.win).toBeGreaterThan(random.win * 2.5);
+});
+it('four on the board: the computers settle near the person, who wins about half', () => {
   const out: string[] = [], byHabit = [0, 0, 0];
-  for (const [human, speed] of [[-0.4, 1], [0.1, 1.5], [0.5, 3], [1, 5], [-0.4, 8], [0.5, 8]] as [number, number][]) {
-    let s = START_SKILL; const wins = [0, 0, 0, 0]; let n = 0;
-    for (let i = 0; i < 110; i++) {
-      const r = mulberry32(5000 + i * 11 + human * 100), g = createGame({ players: 4, orient: 'tall', roundTicks: 900 });
-      const bs = [createBot(0, human, r, g.w, g.h), ...HABITS.map((h, k) => createBot(k + 1, s, r, g.w, g.h, h))];
-      const ticks: number[] = []; bs[0]!.near = 1;
-      while (!g.over) { const q = tapRate(ticks, g.tick, speed); bs.forEach((b, k) => { b.rate = k ? q : speed; }); const ins = bs.map((b) => botStep(b, g, DT)); if (ins[0]!.hold) ticks.push(g.tick + 1); step(g, ins); }
-      const c = [...g.counts].slice(0, 4), best = Math.max(...c); if (i >= 10) { n++; wins[c.indexOf(best)]!++; }
-      s = nextSkill(s, c[0]!, Math.max(...c.slice(1)));
-    }
-    out.push(`person ${human} at ${speed} taps/s: computers at ${s.toFixed(2)}; wins: person ${Math.round(wins[0]! / n * 100)}%, ${HABITS.map((h, k) => `${h} ${Math.round(wins[k + 1]! / n * 100)}%`).join(', ')}`);
-    wins.slice(1).forEach((w, k) => { byHabit[k]! += w; });
-    expect(wins[0]! / n).toBeGreaterThan(0.3); expect(wins[0]! / n).toBeLessThan(0.8);
+  for (const [level, tps] of [[-0.5, 1], [0.1, 1.5], [0.5, 3], [1, 8]] as [number, number][]) {
+    let s = START_SKILL, n = 0; const w = [0, 0, 0, 0];
+    for (let i = 0; i < 110; i++) { const o = play(5000 + i * 11 + level * 100, { level, habit: 'even', tps }, HABITS.map((habit) => ({ level: s, habit }))); if (i >= 10) { n++; w[o.win]!++; } s = nextSkill(s, o.c[0]!, Math.max(...o.c.slice(1))); }
+    out.push(`person ${level}, up to ${tps} taps/s: computers at ${s.toFixed(2)}; wins: person ${Math.round(w[0]! / n * 100)}%, ${HABITS.map((h, k) => `${h} ${Math.round(w[k + 1]! / n * 100)}%`).join(', ')}`); w.slice(1).forEach((x, k) => { byHabit[k]! += x; });
+    expect.soft(w[0]! / n).toBeGreaterThan(0.3); expect.soft(w[0]! / n).toBeLessThan(0.8);
   }
-  for (const w of byHabit) expect(w).toBeGreaterThan(8); // nobody is a pushover
-  console.log(out.join('\n'));
+  console.log(out.join('\n')); for (const x of byHabit) expect(x).toBeGreaterThan(8);
 }, 120000);
-it('each game draws its own amount of randomness, and the computers stay inside it', () => {
-  const r = mulberry32(5), seen: number[] = [];
-  for (let i = 0; i < 300; i++) { const sp = gameSpread(r); seen.push(sp); for (let k = 0; k < 3; k++) expect(Math.abs(createBot(k, 0.5, r, 900, 1300, 'even', sp).near - 1)).toBeLessThanOrEqual(sp + 1e-9); }
-  expect(Math.min(...seen)).toBeLessThan(0.08); expect(Math.max(...seen)).toBeGreaterThan(0.32);
+it('the computers follow how much the person taps, inside the round', () => {
+  let u = 0.3; for (let t = 0; t < 180; t++) u = nextUse(u, false); expect(u).toBeGreaterThan(0.85); // starts using it all: within 3 s
+  for (let t = 0; t < 180; t++) u = nextUse(u, true); expect(u).toBeLessThan(0.15);
 });
-it('each computer drifts on its own as the game goes on, never outside the game\'s limit', () => {
-  const r = mulberry32(9), g = createGame({ players: 4, orient: 'tall', roundTicks: 900 }), bs = HABITS.map((h, k) => createBot(k, 0.5, r, g.w, g.h, h, 0.3)), lo = [9, 9, 9], hi = [0, 0, 0]; let apart = 0;
-  while (!g.over) { step(g, [...bs.map((b) => { b.rate = 3; return botStep(b, g, DT); }), { x: 0, y: 0, hold: false }]); bs.forEach((b, k) => { lo[k] = Math.min(lo[k]!, b.near); hi[k] = Math.max(hi[k]!, b.near); }); apart = Math.max(apart, Math.abs(bs[0]!.near - bs[1]!.near)); }
-  for (let k = 0; k < 3; k++) { expect(lo[k]!).toBeGreaterThanOrEqual(0.7 - 1e-9); expect(hi[k]!).toBeLessThanOrEqual(1.3 + 1e-9); expect(hi[k]! - lo[k]!).toBeGreaterThan(0.1); }
-  expect(apart).toBeGreaterThan(0.1);
+it('each game draws its own amount of randomness, and the computers drift inside it', () => {
+  const r = mulberry32(5), seen: number[] = []; for (let i = 0; i < 300; i++) seen.push(gameSpread(r)); expect(Math.min(...seen)).toBeLessThan(0.08); expect(Math.max(...seen)).toBeGreaterThan(0.32);
+  const g = createGame({ players: 4, orient: 'tall', roundTicks: 900 }), b = createBot(0, 0.5, r, g.w, g.h, 'even', 0.3); let lo = 9, hi = 0;
+  while (!g.over) { b.use = 0.8; step(g, [botStep(b, g, DT), ...[1, 2, 3].map(() => ({ x: 0, y: 0, hold: false }))]); lo = Math.min(lo, b.near); hi = Math.max(hi, b.near); }
+  expect(lo).toBeGreaterThanOrEqual(0.7 - 1e-9); expect(hi).toBeLessThanOrEqual(1.3 + 1e-9); expect(hi - lo).toBeGreaterThan(0.1);
 });

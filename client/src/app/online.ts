@@ -7,7 +7,8 @@ import { partyLine } from './party';
 import { trackJoin } from './stats';
 import { Game } from '../../../shared/engine/game';
 import { Sim } from './sim';
-import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES, WIN_WINDOWS, WinRow, WinWindow, TAP_BURST, TAP_REFILL } from '../../../shared/protocol';
+import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES, WIN_WINDOWS, WinRow, WinWindow } from '../../../shared/protocol';
+import { refill, STACK } from '../../../shared/engine/stack';
 import { Audio_ } from './audio';
 import { Fx } from './fx';
 import { geo, Input } from './input';
@@ -46,7 +47,7 @@ export class Online {
   sim: Sim | null = null; view: View = 'menu'; viewT = 0; delay = 6; shown: number[] = []; seq = 0; ghosts: Ghost[] = []; confirmed = new Map<number, number>();
   active = false; started = false; connLost = false; lastBeep = 99; desync = 0; lastSide = 0;
   chat: { u: string; m: string }[] = []; scores: ScoreRow[] = []; top: TopRow[] = [];
-  tokens = TAP_BURST; tipSeat = -1; tipT = 0;
+  stack = STACK; emptyT = 0; tipSeat = -1; tipT = 0;
   banner = ''; bannerTimer = 0; link = ''; streak: Streak = { cur: { games: 0, points: 0 }, top: { games: 0, points: 0 } }; wantCode: string | null = null;
   // dom
   ui = document.getElementById('ui')!; S: Record<string, HTMLElement> = {};
@@ -312,6 +313,7 @@ export class Online {
     this.delay = Math.max(5, Math.min(16, Math.ceil((net.rtt / 2 + 45) / TICK_MS)));
     this.lastBeep = 99; this.env.fx.particles.length = 0;
     if (this.room && this.room.phase === 'lobby') this.room = { ...this.room, phase: 'count' }; // the room update follows; do not let the stale lobby state bounce us back
+    this.stack = net.serverNow() - rs.goAt > 1000 ? 1 : STACK; // came back in the middle of a round: start low, the server knows the real number
     this.setView(net.serverNow() >= rs.goAt ? 'play' : 'count');
     this.refreshUi();
   }
@@ -338,11 +340,12 @@ export class Online {
       this.sim.advance(Math.max(0, target), (evs) => { for (const e of evs) if (e.type === 'place' && !this.env.muted()) this.env.audio.place(0.3 + 0.7 * Math.random()); });
       const q = inp.mouse.queue!, canTap = this.canTap();
       if (canTap) inp.repeat(dt);
-      this.tokens = Math.min(TAP_BURST, this.tokens + dt * TAP_REFILL);
+      this.stack = refill(this.stack, (this.sim.game.counts[this.room!.you] ?? 0) / this.sim.game.cells, dt); this.emptyT = Math.max(0, this.emptyT - dt);
       while (q.length) {
         const t = q.shift()!;
-        if (!canTap || this.tokens < 1) continue; // the server would refuse it: do not show it either
-        this.tokens -= 1;
+        if (!canTap) continue;
+        if (this.stack < 1) { if (!t.held) this.emptyT = 0.35; continue; } // out of circles
+        this.stack -= 1;
         const x = Math.round(t.x), y = Math.round(t.y), n = ++this.seq;
         net.emit('tap', { x, y, n });
         this.ghosts.push({ n, x, y, t0: performance.now(), seat: this.room!.you });
@@ -511,8 +514,20 @@ export class Online {
     else if (this.view === 'reveal') this.drawReveal();
     else if (this.view === 'matchEnd') this.drawMatchEnd();
     if (this.view === 'play' && !this.canTap()) { this.rrectBanner(this.rs!.active.includes(this.room?.you ?? -1) ? '' : 'WATCHING - you play next round'); }
+    if ((this.view === 'play' && this.canTap()) || (this.view === 'count' && rs.active.includes(this.room?.you ?? -1))) this.drawStack(this.view === 'count' ? STACK : this.stack);
     if (this.view === 'play' && tipsOn() && this.canTap() && this.tipSeat >= 0 && this.tipT < 3.5) { const nm = NAMES[this.tipSeat]; this.rrectBanner(`${nm} IS WINNING. COVER ${nm}!`, COLORS[this.tipSeat]); }
     if (this.view === 'play' && !this.env.touchDev() && this.canTap() && this.env.input.pointerSeen) this.drawDot();
+  }
+  /** your circles, top of the board: full ones, the next one filling up; shakes red when you tap with none left */
+  private drawStack(n: number) {
+    const { R } = this.env, c = R.ctx, me = this.room!.you, r = 24, step = 66, e = this.emptyT, x0 = geo.CW / 2 - (STACK - 1) * step / 2 + (e > 0 ? Math.sin(e * 60) * 10 : 0), y = geo.ay + 52;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    R.rrect(x0 - 48, y - 40, (STACK - 1) * step + 96, 80, 40); c.fillStyle = e > 0 ? 'rgba(170,0,0,0.8)' : 'rgba(0,0,0,0.62)'; c.fill();
+    for (let i = 0; i < STACK; i++) {
+      const f = Math.min(1, Math.max(0, n - i)), x = x0 + i * step;
+      c.beginPath(); c.arc(x, y, r, 0, 7); c.lineWidth = 3; c.strokeStyle = f >= 1 ? '#fff' : 'rgba(255,255,255,0.4)'; c.stroke();
+      if (f > 0) { c.globalAlpha = f >= 1 ? 1 : 0.45; c.beginPath(); c.arc(x, y, (r - 3) * f, 0, 7); c.fillStyle = COLORS[me]!; c.fill(); c.globalAlpha = 1; }
+    }
   }
   private drawDot() {
     const c = this.env.R.ctx, m = this.env.input.mouse, me = this.room?.you ?? 0;
@@ -544,7 +559,7 @@ export class Online {
       R.rrect(geo.ax + 40, geo.CH / 2 + 215, geo.bw - 80, 250, 24); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
       R.fitText('NEW CIRCLES COVER OLD ONES', geo.CW / 2, geo.CH / 2 + 270, 56, geo.bw - 130, YELLOW, 'center');
       R.fitText('MOST COLOR WINS', geo.CW / 2, geo.CH / 2 + 342, 56, geo.bw - 130, '#fff', 'center');
-      R.fitText('hold and drag, or tap', geo.CW / 2, geo.CH / 2 + 412, 44, geo.bw - 130, '#ccc', 'center');
+      R.fitText('own more of the board, get more circles', geo.CW / 2, geo.CH / 2 + 412, 44, geo.bw - 130, '#ccc', 'center');
     }
   }
   private drawReveal() {
@@ -607,7 +622,7 @@ export class Online {
     return {
       active: this.active, settings: this.room?.settings ?? null, view: this.view, phase: this.room?.phase ?? null, code: this.room?.code ?? null, you: this.room?.you ?? -1, players: this.room?.players.map((p) => ({ name: p.name, seat: p.seat, bot: p.bot, wins: p.wins })) ?? [],
       tick: g?.tick ?? 0, counts: g ? Array.from(g.counts) : [], cells: g?.cells ?? 0, rebuilds: this.sim?.rebuilds ?? 0, ghosts: this.ghosts.length, delay: this.delay, rtt: net.rtt, offset: net.offset,
-      re: this.re, me: this.me, tip: this.tipSeat, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null, onBreak: this.onBreak, lay: this.layDebug(), chatFocus: document.activeElement === this.dockInput || document.activeElement === this.chatInput, dockValue: this.dockInput.value,
+      re: this.re, me: this.me, tip: this.tipSeat, stack: this.stack, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null, onBreak: this.onBreak, lay: this.layDebug(), chatFocus: document.activeElement === this.dockInput || document.activeElement === this.chatInput, dockValue: this.dockInput.value,
     };
   }
   /** px geometry of everything on the match-end screen, for the overlap checks */

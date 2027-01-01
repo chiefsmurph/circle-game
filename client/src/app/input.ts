@@ -21,7 +21,7 @@ export interface Source {
   pressed: boolean; // new press this frame (edge)
   start: boolean; // dedicated "start" button (gamepad Start)
   update(dt: number): void;
-  queue?: { x: number; y: number }[]; // pointer taps waiting to be fed one per tick (several fingers never drop a tap)
+  queue?: { x: number; y: number; held?: boolean }[]; // pointer taps waiting to be fed one per tick (several fingers never drop a tap)
   qHeld?: boolean;
 }
 function base(id: string, label: string, short: string): Source {
@@ -133,7 +133,7 @@ export class Input {
     this.heldFor += dt; if (this.heldFor < 1 / HOLD_RATE) return;
     this.heldFor -= 1 / HOLD_RATE;
     const j = () => (Math.random() - 0.5) * 8; // the exact same spot twice in a row does nothing, so a still finger wobbles a hair
-    m.queue!.push({ x: clamp(m.x + j(), 0, geo.aw), y: clamp(m.y + j(), 0, geo.ah) });
+    m.queue!.push({ x: clamp(m.x + j(), 0, geo.aw), y: clamp(m.y + j(), 0, geo.ah), held: true });
   }
   flush() { if (this.mouse.queue) this.mouse.queue.length = 0; this.mouse.qHeld = false; }
   endFrame() { this.keyEdges.length = 0; this.clicks.length = 0; for (const s of this.all()) { s.pressed = false; s.start = false; } }

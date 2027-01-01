@@ -1,6 +1,6 @@
 /** First-game tips (John 12/31: Dan mashed the screen and only afterwards found out that new circles cover old ones).
  *  Shown until this device has finished one match, then never again. Storage can be blocked: then the tips simply stay for this visit. */
-const KEY = 'cc.tipsDone';
+const KEY = 'cc.tips2Done';
 let done = false;
 try { done = localStorage.getItem(KEY) === '1'; } catch { /* private window */ }
 export const tipsOn = () => !done;

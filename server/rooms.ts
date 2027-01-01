@@ -3,7 +3,8 @@
 // with its tick so clients replay the same engine.
 import type { Server, Socket } from 'socket.io';
 import { randomBytes } from 'node:crypto';
-import { createBot, HABITS, type Habit, botStep, Bot, nextSkill, START_SKILL, START_RATE, tapRate, gameSpread } from '../shared/engine/bot';
+import { createBot, HABITS, type Habit, botStep, Bot, nextSkill, START_SKILL, START_USE, nextUse, gameSpread } from '../shared/engine/bot';
+import { LEND, refill, STACK } from '../shared/engine/stack';
 import { ARENAS, DT, MAX_ROUNDS, TICK_RATE, WINS_NEEDED } from '../shared/engine/config';
 import { createGame, Game, PlayerInput, step } from '../shared/engine/game';
 
@@ -31,6 +32,7 @@ export interface Conn {
 export interface Seat {
   seat: number; name: string; bot: Bot | null; botLeaving: boolean; conn: Conn | null; token: string; username: string | null;
   grace: NodeJS.Timeout | null; left: boolean; inRound: boolean; onBreak: boolean; breakAt: number; breakTimer: NodeJS.Timeout | null;
+  stack: number; use: number; // circles left right now, and how much of the stack they use (1 = never sits full)
   tapTicks: number[]; // when this person tapped this round (their speed)
   queue: { x: number; y: number; n: number }[]; held: boolean; tokens: number; refilled: number;
 }
@@ -38,6 +40,7 @@ export interface Seat {
 const TICK_MS = 1000 / TICK_RATE;
 const ARENA = ARENAS.tall;
 const FILL_TO = 4; // two players is only reflexes; with four you have to choose whom to cover (John 12/31)
+const USUAL = 2; // circles a second of somebody who uses their whole stack in an even game
 const SRV_BURST = TAP_BURST + 3, SRV_REFILL = TAP_REFILL + 1; // a little looser than the client, so taps bunched up by the network still count
 const rid = (n: number) => randomBytes(n).toString('hex');
 
@@ -103,7 +106,7 @@ export class Room {
     if (i < 0 && this.kind === 'main') { const b = this.staleBreak(); if (b) { this.kickBreak(b); i = this.free(); } }
     if (i < 0) return { ok: false, error: 'room is full' };
     const token = rid(12);
-    const s: Seat = { seat: i, name: conn.username ?? 'player', bot: null, botLeaving: false, conn, token, username: conn.username, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], tapTicks: [], held: false, tokens: SRV_BURST, refilled: Date.now() };
+    const s: Seat = { seat: i, name: conn.username ?? 'player', bot: null, botLeaving: false, conn, token, username: conn.username, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], tapTicks: [], stack: STACK, use: START_USE, held: false, tokens: SRV_BURST, refilled: Date.now() };
     this.seats[i] = s; conn.room = this; conn.seat = i; conn.token = token;
     conn.socket.join(this.chan);
     if (this.hostSeat < 0 && this.kind === 'private') this.hostSeat = i;
@@ -207,7 +210,7 @@ export class Room {
     const i = this.free(); if (i < 0) return false;
     const name = BOT_NAMES.find((n) => !BOTS_IN_USE.has(n)); if (!name) return false;
     BOTS_IN_USE.add(name);
-    this.seats[i] = { seat: i, name, bot: null, botLeaving: false, conn: null, token: rid(6), username: null, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], tapTicks: [], held: false, tokens: 0, refilled: 0 };
+    this.seats[i] = { seat: i, name, bot: null, botLeaving: false, conn: null, token: rid(6), username: null, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], tapTicks: [], stack: STACK, use: START_USE, held: false, tokens: 0, refilled: 0 };
     this.seats[i]!.bot = createBot(i, this.botSkill(), this.rng, ARENA.w, ARENA.h, this.freeHabit(i));
     this.afterMembership(true);
     return true;
@@ -304,7 +307,7 @@ export class Room {
     const n = Math.max(...this.active) + 1;
     this.game = createGame({ players: n, mode: 'classic', size: this.settings.size, speed: this.settings.speed, roundTicks: this.roundTicks, orient: 'tall' });
     for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, this.botSkill(), this.rng, this.game.w, this.game.h, s.bot.habit, this.spread);
-    for (const s of this.seatList()) s.tapTicks = [];
+    for (const s of this.seatList()) { s.tapTicks = []; s.stack = STACK; s.use = Math.min(1, (this.rooms.rates.get(s.username ?? '') ?? START_USE * USUAL) / USUAL); }
     this.phase = 'play';
     this.goAt = Math.max(this.goAt, Date.now() - 5); // clients computed ticks from the announced goAt
     this.broadcastState();
@@ -320,29 +323,30 @@ export class Room {
   }
 
   private stepOnce(g: Game) {
-    const t = g.tick + 1, ins: PlayerInput[] = [], rate = this.peopleRate(g.tick);
+    const t = g.tick + 1, ins: PlayerInput[] = [], use = this.peopleUse();
     for (let p = 0; p < g.n; p++) {
       const s = this.seats[p];
       let inp: PlayerInput = { x: 0, y: 0, hold: false };
       if (s && s.inRound) {
         if (s.bot) {
-          s.bot.rate = rate; const b = botStep(s.bot, g, DT);
+          s.bot.use = use; const b = botStep(s.bot, g, DT);
           if (b.hold && !s.held) { inp = { x: clampI(b.x, 0, g.w), y: clampI(b.y, 0, g.h), hold: true }; this.record(t, p, inp.x, inp.y, 0); }
           s.held = b.hold;
-        } else if (s.held) s.held = false;
+        } else if (s.held) { s.held = false; s.stack = refill(s.stack, g.counts[p] / g.cells); }
         else {
+          s.stack = refill(s.stack, g.counts[p] / g.cells); s.use = nextUse(s.use, s.stack >= STACK);
           const q = s.queue.shift();
-          if (q) { inp = { x: q.x, y: q.y, hold: true }; s.held = true; s.tapTicks.push(t); this.record(t, p, q.x, q.y, q.n); }
+          if (q && s.stack >= 1 - LEND) { s.stack -= 1; inp = { x: q.x, y: q.y, hold: true }; s.held = true; s.tapTicks.push(t); this.record(t, p, q.x, q.y, q.n); }
         }
       }
       ins[p] = inp;
     }
     step(g, ins);
   }
-  /** how fast the people in this round are tapping right now (average); the computers stay in that ballpark */
-  private peopleRate(tick: number) {
-    const h = this.seatList().filter((s) => !s.bot && s.inRound && !s.left && s.conn); if (!h.length) return START_RATE;
-    return h.reduce((a, s) => a + tapRate(s.tapTicks, tick, this.rooms.rates.get(s.username ?? '') ?? START_RATE), 0) / h.length;
+  /** how much of their stacks the people in this round are using right now (average); the computers keep to that pace */
+  private peopleUse() {
+    const h = this.seatList().filter((s) => !s.bot && s.inRound && !s.left && s.conn);
+    return h.length ? h.reduce((a, s) => a + s.use, 0) / h.length : START_USE;
   }
   private record(t: number, p: number, x: number, y: number, n: number) { const e: TapEvent = [t, p, x, y, n]; this.log.push(e); this.pending.push(e); }
 

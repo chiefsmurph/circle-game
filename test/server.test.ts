@@ -254,19 +254,14 @@ describe('hostile clients', () => {
     expect(a.taps.filter((t) => t[1] === b.seat).length).toBe(0);
   });
 
-  it('flooding: a spammer is limited to a human-plausible tap rate; a fast human (7/s) is never limited', async () => {
+  it('limited circles: a spammer gets no more than the stack and the refill allow; somebody who picks their taps never loses one', async () => {
     const { a, b } = await inPlay();
-    const t0 = Date.now();
     for (let i = 0; i < 250; i++) a.s.emit('tap', { x: (i * 7) % 1000, y: (i * 13) % 1500, n: i + 1 });
-    for (let i = 0; i < 10; i++) { b.tap(50 + i * 70, 100 + i * 40, i + 1); await sleep(143); } // 7 taps per second
+    for (let i = 0; i < 4; i++) { b.tap(50 + i * 70, 100 + i * 40, i + 1); await sleep(143); } // the whole stack, quickly
     await until(() => b.ends.length === 1, 5000);
-    const elapsed = (Date.now() - t0) / 1000;
-    const spam = b.taps.filter((t) => t[1] === a.seat).length, human = b.taps.filter((t) => t[1] === b.seat).length;
-    expect(spam).toBeLessThanOrEqual(7 + 9 * elapsed + 2);
-    expect(spam).toBeGreaterThan(0);
-    expect(human).toBe(10);
-    // and the server did not fall over
-    expect((await (await mk()).create()).ok).toBe(true);
+    const spam = b.taps.filter((t) => t[1] === a.seat).length, human = b.taps.filter((t) => t[1] === b.seat).length, sec = b.start!.roundTicks / 60;
+    expect(spam).toBeGreaterThan(0); expect(spam).toBeLessThanOrEqual(4 + 5 * sec + 1); expect(human).toBe(4);
+    expect((await (await mk()).create()).ok).toBe(true); // and the server did not fall over
   });
 
   it('a sustained flood (thousands of messages) gets the connection dropped, other players are unaffected', async () => {
