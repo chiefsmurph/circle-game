@@ -4,7 +4,7 @@ interface Umami { track: (name: string, data?: Record<string, string>) => unknow
 const SITE = 'fceea70b-0df6-42af-a08c-ddba6994c943';
 export function startStats() {
   try {
-    if (window.top !== window || location.hostname !== 'chiefsmurph.com') return;
+    if (window.top !== window || location.hostname !== 'circlebattle.com') return;
     const s = document.createElement('script'); s.defer = true; s.src = 'https://stats.chiefsmurph.com/script.js';
     s.dataset.websiteId = SITE; s.dataset.excludeSearch = 'true'; document.head.appendChild(s);
   } catch { /* stats must never break the game */ }

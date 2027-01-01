@@ -14,7 +14,9 @@ import { Cursor, FONT, Renderer, YELLOW } from './render';
 import { Online } from './online';
 import { parseBeat } from './beat';
 import { noBounce } from './nobounce';
+import { settleAddress } from './net';
 noBounce();
+settleAddress();
 
 const qs = new URLSearchParams(location.search);
 const rnd = mulberry32((Date.now() & 0xffffff) | 1);

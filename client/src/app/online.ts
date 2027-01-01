@@ -124,8 +124,9 @@ export class Online {
     row2.append(mkTab('overall', 'OVERALL')); // top streaks dropped (John 12/31): one all-time list is enough
     hc.append(row1, row2);
     this.hsNote = el('p', 'dim'); this.hsNote.id = 'hs-note'; hc.appendChild(this.hsNote);
-    this.hsEmpty = el('p', '', 'nobody yet. go win one.'); this.hsEmpty.id = 'hs-empty'; this.hsEmpty.hidden = true; hc.appendChild(this.hsEmpty);
-    const tbl = el('table'); this.hsTable = tbl; this.hsBody = el('tbody'); this.hsBody.id = 'hs-body'; tbl.appendChild(this.hsBody); hc.appendChild(tbl);
+    this.hsEmpty = el('p', '', 'nobody yet. go win one.'); this.hsEmpty.id = 'hs-empty'; this.hsEmpty.hidden = true;
+    const box = el('div'); box.id = 'hs-box'; box.appendChild(this.hsEmpty); hc.appendChild(box); // always the same height, so nothing moves between tabs
+    const tbl = el('table'); this.hsTable = tbl; this.hsBody = el('tbody'); this.hsBody.id = 'hs-body'; tbl.appendChild(this.hsBody); box.appendChild(tbl);
     const hb = btn('CLOSE', 'ghost'); hb.id = 'hs-close'; hc.appendChild(hb);
     hb.onclick = () => { if (this.fromTitle) { this.fromTitle = false; this.show(null); } else this.show(this.acct ? 'scr-choose' : 'scr-name'); };
 
@@ -245,7 +246,7 @@ export class Online {
     const old = this.shareBtn.textContent; this.shareBtn.textContent = 'COPIED!'; setTimeout(() => { this.shareBtn.textContent = old; }, 1600);
   }
   private sendChat(inp: HTMLInputElement) { const m = inp.value.trim(); if (m) { net.emit('chat', { msg: m }); inp.value = ''; } }
-  private showScores() { this.show('scr-hs'); net.emit('requestHighScores'); this.setTab('day'); }
+  private showScores() { this.show('scr-hs'); net.emit('requestHighScores'); net.emit('requestTopPlayers'); for (const w of WIN_WINDOWS) net.emit('recentWinners', { window: w }); this.setTab('day', false); } // every list up front: switching tabs never waits
   /** the title's HIGH SCORES button: no name needed, no room joined */
   openScores() {
     this.fromTitle = true;
@@ -253,9 +254,9 @@ export class Online {
     this.showScores();
   }
   scoresOpen() { return this.fromTitle; }
-  private setTab(t: HsTab) {
+  private setTab(t: HsTab, ask = true) {
     this.hsTab = t;
-    if ((WIN_WINDOWS as readonly string[]).includes(t)) net.emit('recentWinners', { window: t }); else if (t === 'overall') net.emit('requestTopPlayers');
+    if (ask) { if ((WIN_WINDOWS as readonly string[]).includes(t)) { if (!this.winners[t as WinWindow]) net.emit('recentWinners', { window: t }); } else if (t === 'overall' && !this.top.length) net.emit('requestTopPlayers'); }
     this.renderScores();
   }
   private renderScores() {
