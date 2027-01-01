@@ -22,3 +22,7 @@ export function cleanChat(raw: unknown, max: number): string | null {
 }
 
 export const isFiniteNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** names kept out of every public list (John 1/1/2027); they can still play and keep their scores. CC_HIDDEN_NAMES overrides, comma separated. */
+const HIDDEN = new Set((process.env.CC_HIDDEN_NAMES ?? 'chiefsmu').split(',').map((n) => n.trim().toLowerCase()).filter(Boolean));
+export const listed = <T extends { username: string }>(rows: T[]): T[] => rows.filter((r) => !HIDDEN.has(r.username.toLowerCase()));

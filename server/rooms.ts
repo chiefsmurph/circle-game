@@ -1,6 +1,7 @@
 // Rooms: one main room (a second opens when it is full) and private friend games. The server owns the game:
 // it runs the shared engine at fixed 60 Hz steps, decides ownership and the winner, and rebroadcasts every tap
 // with its tick so clients replay the same engine.
+import { listed } from './names';
 import type { Server, Socket } from 'socket.io';
 import { randomBytes } from 'node:crypto';
 import { createBot, HABITS, type Habit, botStep, Bot, nextSkill, START_SKILL, START_USE, nextUse, gameSpread } from '../shared/engine/bot';
@@ -574,5 +575,5 @@ export class Rooms {
   }
   streakLeft(username: string | null) { if (username) { const st = this.streaks.get(username); if (st) st.cur = { games: 0, points: 0 }; } }
   streakOf(username: string) { return this.streaks.get(username) ?? { cur: { games: 0, points: 0 }, top: { games: 0, points: 0 } }; }
-  async broadcastHighScores() { try { this.c.io.emit('highScores', { scoreArr: await this.c.store.streaks() }); } catch { /* ignore */ } }
+  async broadcastHighScores() { try { this.c.io.emit('highScores', { scoreArr: listed(await this.c.store.streaks()) }); } catch { /* ignore */ } }
 }

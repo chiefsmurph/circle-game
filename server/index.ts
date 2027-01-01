@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { Server, Socket } from 'socket.io';
 import { BANNERS, CHAT_MAX, WIN_WINDOWS, WinWindow } from '../shared/protocol';
 import { ARENAS } from '../shared/engine/config';
-import { cleanChat, isFiniteNum, nameProblem } from './names';
+import { cleanChat, isFiniteNum, listed, nameProblem } from './names';
 import { Conn, DEFAULT_TIMINGS, Rooms, Timings } from './rooms';
 import { MemoryStore, openStore, Store } from './store';
 import { statsPage } from './statspage';
@@ -81,7 +81,7 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
   // ---------- sockets ----------
   let nextId = 1;
   let nameLock: Promise<unknown> = Promise.resolve(); // one account creation at a time (no unique key in the table)
-  const sendScores = async (s: Socket) => { try { s.emit('highScores', { scoreArr: await store.streaks() }); } catch { /* ignore */ } };
+  const sendScores = async (s: Socket) => { try { s.emit('highScores', { scoreArr: listed(await store.streaks()) }); } catch { /* ignore */ } };
 
   io.on('connection', (socket) => {
     const conn: Conn = { socket, id: String(nextId++), username: null, score: 0, room: null, seat: -1, token: null };
@@ -187,9 +187,9 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
     socket.on('recentWinners', async (d: unknown) => {
       const w = d && typeof d === 'object' ? (d as { window?: unknown }).window : null;
       if (typeof w !== 'string' || !(WIN_WINDOWS as readonly string[]).includes(w) || !winBucket.take()) return;
-      try { socket.emit('recentWinners', { window: w, rows: await rooms.recentWinners(w as WinWindow) }); } catch { /* ignore */ }
+      try { socket.emit('recentWinners', { window: w, rows: listed(await rooms.recentWinners(w as WinWindow)) }); } catch { /* ignore */ }
     });
-    socket.on('requestTopPlayers', async () => { try { socket.emit('sentTopPlayers', { topPlayers: await store.top(), force: true }); } catch { /* ignore */ } });
+    socket.on('requestTopPlayers', async () => { try { socket.emit('sentTopPlayers', { topPlayers: listed(await store.top()), force: true }); } catch { /* ignore */ } });
     socket.on('requestHighScores', () => { void sendScores(socket); });
     socket.on('banner', () => socket.emit('banner', { text: BANNERS[Math.floor(Math.random() * BANNERS.length)] }));
 
