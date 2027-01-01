@@ -12,6 +12,8 @@ import { geo, Input, setGeo, Source } from './input';
 import { COLORS, drawSymbol, NAMES } from './palette';
 import { Cursor, FONT, Renderer, YELLOW } from './render';
 import { Online } from './online';
+import { noBounce } from './nobounce';
+noBounce();
 
 const qs = new URLSearchParams(location.search);
 const rnd = mulberry32((Date.now() & 0xffffff) | 1);
@@ -177,21 +179,24 @@ async function askPlaying() {
   if (scene !== 'title' || document.hidden) return;
   try { const j = await (await fetch('online', { cache: 'no-store' })).json() as { playing?: unknown }; playingNow = typeof j.playing === 'number' && j.playing > 0 ? Math.floor(j.playing) : 0; } catch { playingNow = 0; }
 }
-type Btn = { id: 'online' | 'friend' | 'lo' | 'scores'; label: string; sub: string };
+/** the sister game; same name and account there */
+const toTapFour = () => { try { (window.top ?? window).location.href = '/tapfour/'; } catch { location.href = '/tapfour/'; } };
+type Btn = { id: 'online' | 'friend' | 'lo' | 'scores' | 'tapfour'; label: string; sub: string };
 function titleButtons(): Btn[] {
   const b: Btn[] = [{ id: 'online', label: 'PLAY', sub: playingNow > 0 ? `${playingNow} playing now` : 'one big room, jump right in' }, { id: 'friend', label: 'PLAY A FRIEND', sub: 'send them a link' }];
   if (!touchDev()) b.push({ id: 'lo', label: 'SAME SCREEN', sub: '2 to 8 friends, one computer' });
   b.push({ id: 'scores', label: 'HIGH SCORES', sub: '' }); // smaller third button, no name needed
+  b.push({ id: 'tapfour', label: 'TAP FOUR >', sub: '' }); // my other game
   return b;
 }
 function titleRects(): { btn: Btn; r: number[] }[] {
-  const all = titleButtons(), bs = all.filter((b) => b.id !== 'scores'), sc = all.find((b) => b.id === 'scores')!, k = bs.length;
+  const all = titleButtons(), small = (b: Btn) => b.id === 'scores' || b.id === 'tapfour', bs = all.filter((b) => !small(b)), sc = all.filter(small), k = bs.length;
   if (!geo.tall) {
     const w = k === 3 ? 520 : 600, gap = 40, x0 = geo.CW / 2 - (k * w + (k - 1) * gap) / 2;
-    return [...bs.map((btn, i) => ({ btn, r: [x0 + i * (w + gap), 650, w, 100] })), { btn: sc, r: [geo.CW / 2 - 170, 766, 340, 54] }];
+    return [...bs.map((btn, i) => ({ btn, r: [x0 + i * (w + gap), 650, w, 100] })), ...sc.map((btn, i) => ({ btn, r: [geo.CW / 2 - 360 + i * 380, 766, 340, 54] }))];
   }
   const h = k === 1 ? 200 : k === 2 ? 170 : 140, gap = k === 3 ? 30 : 40, y0 = 1010;
-  return [...bs.map((btn, i) => ({ btn, r: [70, y0 + i * (h + gap), 940, h] })), { btn: sc, r: [250, y0 + k * (h + gap), 580, 100] }];
+  return [...bs.map((btn, i) => ({ btn, r: [70, y0 + i * (h + gap), 940, h] })), ...sc.map((btn, i) => ({ btn, r: [70 + i * 485, y0 + k * (h + gap), 455, 100] }))];
 }
 const goRect = () => (geo.tall ? [240, 1490, 600, 190] : [740, 760, 440, 100]);
 /** word-wrap onto lines of at most n characters */
@@ -218,6 +223,7 @@ function update() {
       const T = titleRects(), tapped = (id: Btn['id']) => T.some((t) => t.btn.id === id && clicked(t.r[0], t.r[1], t.r[2], t.r[3])), key = (k: string) => input.keyEdges.includes(k);
       if (online.scoresOpen()) break; // the high scores list is on top of the title
       if (tapped('scores') || (key('Digit4') && !touchDev())) { audio.ui(); online.openScores(); }
+      else if (tapped('tapfour')) { audio.ui(); toTapFour(); }
       else if (tapped('friend') || key('Digit2')) startOnline('friend');
       else if (tapped('lo') || (key('Digit3') && !touchDev())) toLocal();
       else if (tapped('online') || key('Digit1') || key('Enter') || key('Space') || input.all().some((s) => s.pressed && s.id.startsWith('pad'))) startOnline('main');
@@ -329,7 +335,7 @@ const party = `Party every day at ${partyTime()}`;
 function drawTitle() {
   const T = titleRects(), touch = touchDev(), tall = geo.tall;
   R.logo(geo.CW / 2, tall ? 560 : 400, tall ? 1.6 : 1.0);
-  for (const { btn, r } of T) R.pill(r[0], r[1], r[2], r[3], btn.label, btn.id === 'online', hit(r[0], r[1], r[2], r[3]), btn.id === 'scores' ? (tall ? 46 : 28) : tall ? 64 : 40, btn.sub);
+  for (const { btn, r } of T) R.pill(r[0], r[1], r[2], r[3], btn.label, btn.id === 'online', hit(r[0], r[1], r[2], r[3]), btn.id === 'scores' || btn.id === 'tapfour' ? (tall ? 46 : 28) : tall ? 64 : 40, btn.sub);
   if (tall) {
     const ly = T[T.length - 1].r[1] + T[T.length - 1].r[3] + (T.length > 3 ? 100 : 150);
     wrap('Tap to drop a circle. New circles cover old ones. Most area wins.', 36).forEach((l, i) => R.text(l, geo.CW / 2, ly + i * 58, 42, '#fff', 'center', 0, 700));

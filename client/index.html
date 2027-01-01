@@ -9,7 +9,7 @@ body{position:fixed;inset:0;box-sizing:border-box;display:flex;align-items:cente
 canvas{display:block;cursor:none;background:rgb(100,0,1);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 /* ---------- online screens (DOM, text always set with textContent) ---------- */
 #ui{position:fixed;inset:0;pointer-events:none;z-index:5}
-.scr{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:auto;background:rgba(40,0,0,.93);overflow-y:auto;touch-action:pan-y;padding:max(34px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom))}
+.scr{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:auto;background:rgba(40,0,0,.93);overflow-y:auto;overscroll-behavior:none;touch-action:pan-y;padding:max(34px,env(safe-area-inset-top)) 14px max(14px,env(safe-area-inset-bottom))}
 .scr[hidden],.hid[hidden]{display:none}
 .card{width:min(520px,100%);display:flex;flex-direction:column;gap:12px;margin:auto}
 h1,h2,h3,p{margin:0}
@@ -31,7 +31,7 @@ input[type=text]{font:700 28px 'Courier Prime',monospace;text-align:center;paddi
 .pl{display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.1);border-radius:12px;padding:8px 12px;font-size:19px}
 .pl .dot{width:22px;height:22px;border-radius:50%;flex:none;border:2px solid rgba(255,255,255,.8)}
 .pl .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pl .tag{font-size:13px;color:#ffe81a}
-.chat{background:rgba(0,0,0,.35);border-radius:12px;padding:8px 10px;height:96px;overflow-y:auto;font-size:15px;text-align:left;touch-action:pan-y;user-select:text;-webkit-user-select:text}
+.chat{background:rgba(0,0,0,.35);border-radius:12px;padding:8px 10px;height:96px;overflow-y:auto;overscroll-behavior:none;font-size:15px;text-align:left;touch-action:pan-y;user-select:text;-webkit-user-select:text}
 .chat .note{display:block;color:#aaa;font-style:italic}.chat b{color:#ffe81a}
 #banner{position:absolute;left:0;right:0;top:max(6px,env(safe-area-inset-top));text-align:center;font-size:15px;pointer-events:none;color:#ffe81a;text-shadow:0 1px 3px #000;transition:opacity .6s;opacity:0;padding:0 10px}
 #leave{font-size:30px;line-height:1;position:absolute;left:max(6px,env(safe-area-inset-left));top:max(6px,env(safe-area-inset-top));width:46px;height:46px;border-radius:23px;border:2px solid rgba(255,255,255,.6);background:rgba(0,0,0,.55);color:#fff;font:700 22px 'Courier Prime',monospace;pointer-events:auto;touch-action:manipulation;padding:0;z-index:7;opacity:.7}
