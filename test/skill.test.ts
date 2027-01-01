@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { tapRate, botStep, createBot, HABITS, MAX_SKILL, MIN_SKILL, nextSkill, profileFor, PROFILES, START_SKILL } from '../shared/engine/bot';
+import { gameSpread, tapRate, botStep, createBot, HABITS, MAX_SKILL, MIN_SKILL, nextSkill, profileFor, PROFILES, START_SKILL } from '../shared/engine/bot';
 import { createGame, step } from '../shared/engine/game';
 import { DT } from '../shared/engine/config';
 import { mulberry32 } from '../shared/engine/rng';
@@ -53,3 +53,8 @@ it('four on the board: each habit wins its share, and the person still gets clos
   for (const w of byHabit) expect(w).toBeGreaterThan(8); // nobody is a pushover
   console.log(out.join('\n'));
 }, 120000);
+it('each game draws its own amount of randomness, and the computers stay inside it', () => {
+  const r = mulberry32(5), seen: number[] = [];
+  for (let i = 0; i < 300; i++) { const sp = gameSpread(r); seen.push(sp); for (let k = 0; k < 3; k++) expect(Math.abs(createBot(k, 0.5, r, 900, 1300, 'even', sp).near - 1)).toBeLessThanOrEqual(sp + 1e-9); }
+  expect(Math.min(...seen)).toBeLessThan(0.08); expect(Math.max(...seen)).toBeGreaterThan(0.32);
+});

@@ -40,6 +40,9 @@ export const pace = (h: Habit, done: number) => (h === 'hunter' ? TUNE.hunter : 
 
 /** Tapping speed is separate from how smart a computer is (John 12/31): it follows the people's taps per second, live, inside the round. */
 export const START_RATE = 1.5, MIN_RATE = 0.7, MAX_RATE = 9, RATE_WINDOW = 2;
+/** how far above or below the people the computers may tap; drawn once per game, so some games are tight and some are wild (John 12/31) */
+export const MIN_SPREAD = 0.05, MAX_SPREAD = 0.35;
+export const gameSpread = (rng: Rng) => MIN_SPREAD + (MAX_SPREAD - MIN_SPREAD) * rng();
 /** a person's taps per second right now: the last 2 s, leaning on their usual speed only while the round is younger than that */
 export function tapRate(tapTicks: number[], tick: number, usual: number): number {
   const now = tick * DT, n = tapTicks.reduce((a, t) => a + (now - t * DT <= RATE_WINDOW ? 1 : 0), 0), w = 0.6 * Math.max(0, 1 - now / RATE_WINDOW);
@@ -56,10 +59,10 @@ export interface Bot {
   timer: number; tx: number; ty: number; holdFor: number; held: number; dodging: boolean;
 }
 
-export function createBot(id: number, level: Difficulty | number, rng: Rng, w = ARENA_W, h = ARENA_H, habit: Habit = 'even'): Bot {
+export function createBot(id: number, level: Difficulty | number, rng: Rng, w = ARENA_W, h = ARENA_H, habit: Habit = 'even', spread = 0.15): Bot {
   const diff: Difficulty = typeof level === 'number' ? (level < 0.25 ? 'easy' : level < 0.75 ? 'medium' : 'hard') : level;
   const low = typeof level === 'number' && level < 0 ? Math.max(level, MIN_SKILL) * 0.3 : 0; // a touch slower than a brand-new person
-  return { id, diff, habit, profile: typeof level === 'number' ? profileFor(level) : PROFILES[level], rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false, near: 0.85 + low + 0.3 * rng(), due: 0.3 + 0.7 * rng() };
+  return { id, diff, habit, profile: typeof level === 'number' ? profileFor(level) : PROFILES[level], rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false, near: 1 + low + (2 * rng() - 1) * spread, due: 0.3 + 0.7 * rng() };
 }
 
 const holdTimeFor = (g: Game, r: number) => Math.max(0, (r - g.startR) / g.growRate);

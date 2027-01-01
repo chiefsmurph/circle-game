@@ -3,7 +3,7 @@
 // with its tick so clients replay the same engine.
 import type { Server, Socket } from 'socket.io';
 import { randomBytes } from 'node:crypto';
-import { createBot, HABITS, type Habit, botStep, Bot, nextSkill, START_SKILL, START_RATE, tapRate } from '../shared/engine/bot';
+import { createBot, HABITS, type Habit, botStep, Bot, nextSkill, START_SKILL, START_RATE, tapRate, gameSpread } from '../shared/engine/bot';
 import { ARENAS, DT, MAX_ROUNDS, TICK_RATE, WINS_NEEDED } from '../shared/engine/config';
 import { createGame, Game, PlayerInput, step } from '../shared/engine/game';
 
@@ -62,6 +62,7 @@ export class Room {
   chatBucket = new Map<number, { t: number; n: number }>();
   closed = false;
   lastHumans = 0;
+  spread = 0.15; // this game's amount of randomness in the computers' tapping speed
   filling = false;
   winnerSeat = -1; // main room, after a match: the human who won it picks the next game's settings
   resetAfter = false; // a bot left mid-round: start a fresh match after this round
@@ -275,7 +276,7 @@ export class Room {
     if (this.closed || !this.canStart()) { this.phase = 'lobby'; this.broadcastState(); return; }
     for (const s of this.seatList()) { if (s.botLeaving) { BOTS_IN_USE.delete(s.name); this.seats[s.seat] = null; } }
     if (this.resetAfter) { this.resetMatch(); this.resetAfter = false; }
-    if (this.roundsPlayed === 0) { this.wins.fill(0); this.totals.fill(0); }
+    if (this.roundsPlayed === 0) { this.wins.fill(0); this.totals.fill(0); this.spread = gameSpread(this.rng); }
     const part = this.playable();
     this.active = part.map((s) => s.seat).sort((a, b) => a - b);
     for (const s of this.seatList()) { s.inRound = this.active.includes(s.seat); s.queue.length = 0; s.held = false; }
@@ -300,7 +301,7 @@ export class Room {
     if (this.present().filter((s) => s.inRound).length < 2) { this.abort(); this.broadcastState(); return; }
     const n = Math.max(...this.active) + 1;
     this.game = createGame({ players: n, mode: 'classic', size: this.settings.size, speed: this.settings.speed, roundTicks: this.roundTicks, orient: 'tall' });
-    for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, this.botSkill(), this.rng, this.game.w, this.game.h, s.bot.habit);
+    for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, this.botSkill(), this.rng, this.game.w, this.game.h, s.bot.habit, this.spread);
     for (const s of this.seatList()) s.tapTicks = [];
     this.phase = 'play';
     this.goAt = Math.max(this.goAt, Date.now() - 5); // clients computed ticks from the announced goAt
