@@ -18,7 +18,7 @@ export interface ServerOptions {
   staticDir?: string | null; // built client (dist/client)
   classicDir?: string | null; // John's original public/ folder, served at /classic/
   basePath?: string; // sub-path the site lives under
-  ownerNames?: string[]; // not counted as guests in GET /online (default: env CC_OWNER_NAMES or Johnn,KingJohn,KingJsDawg)
+  ownerNames?: string[]; // not counted as guests in GET /online (default: env CC_OWNER_NAMES or Johnn,KingJohn,KingJsDawg,dog,chiefsmu)
 }
 export interface GameServer { port: number; io: Server; rooms: Rooms; store: Store; http: http.Server; close(): Promise<void> }
 
@@ -58,7 +58,7 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
     router.use((req, res, next) => { if (!req.path.startsWith('/classic')) res.setHeader('Content-Security-Policy', csp); next(); });
     router.use(express.static(staticDir, { index: 'index.html', setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); else if (/\/assets\//.test(p)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
   }
-  const owners = new Set((opts.ownerNames ?? (process.env.CC_OWNER_NAMES ?? 'Johnn,KingJohn,KingJsDawg').split(',')).map((n) => n.trim().toLowerCase()).filter(Boolean));
+  const owners = new Set((opts.ownerNames ?? (process.env.CC_OWNER_NAMES ?? 'Johnn,KingJohn,KingJsDawg,dog,chiefsmu').split(',')).map((n) => n.trim().toLowerCase()).filter(Boolean));
   router.get('/online', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ playing: rooms.mainHumans(), guests: rooms.mainGuests(owners) }); });
   router.get('/healthz', (_req, res) => { res.type('text').send('ok'); });
   app.use(base, router);
