@@ -544,7 +544,7 @@ export class Online {
       R.rrect(geo.ax + 40, geo.CH / 2 + 215, geo.bw - 80, 250, 24); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
       R.fitText('NEW CIRCLES COVER OLD ONES', geo.CW / 2, geo.CH / 2 + 270, 56, geo.bw - 130, YELLOW, 'center');
       R.fitText('MOST COLOR WINS', geo.CW / 2, geo.CH / 2 + 342, 56, geo.bw - 130, '#fff', 'center');
-      R.fitText('tap, or hold and drag', geo.CW / 2, geo.CH / 2 + 412, 44, geo.bw - 130, '#ccc', 'center');
+      R.fitText('hold and drag, or tap', geo.CW / 2, geo.CH / 2 + 412, 44, geo.bw - 130, '#ccc', 'center');
     }
   }
   private drawReveal() {

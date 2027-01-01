@@ -66,4 +66,4 @@ Plan for when there is a crowd (not built): rooms of 3 to 6, grouped by speed (l
 
 ## Tap or hold, and first-game tips
 
-A tap drops one circle; holding (finger or mouse) keeps dropping 4 a second where the pointer is. Tapping tops out at 7 a second after a short burst (`TAP_BURST`, `TAP_REFILL`, `HOLD_RATE` in shared/protocol.ts; the server allows a hair more so network bunching never costs a tap). Until a device has finished its first match, the countdown says what wins and a banner names the leader to cover (`client/src/app/tips.ts`).
+A tap drops one circle; holding (finger or mouse) keeps dropping 8 a second where the pointer is, and is the main way to play. Tapping tops out at the same 8 a second after a short burst (`TAP_BURST`, `TAP_REFILL`, `HOLD_RATE` in shared/protocol.ts; the server allows a hair more so network bunching never costs a tap). Until a device has finished its first match, the countdown says what wins and a banner names the leader to cover (`client/src/app/tips.ts`).

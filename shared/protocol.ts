@@ -5,8 +5,8 @@ export const GRACE_MS = 20_000; // reconnect window for the same seat
 export const NAME_MIN = 3, NAME_MAX = 10; // original username rule
 export const CHAT_MAX = 200;
 export const MAX_TAP_QUEUE = 8;
-/** tapping tops out at 7 a second after a short burst, so auto-clickers gain little; holding shoots 4 a second (John 12/31) */
-export const TAP_BURST = 4, TAP_REFILL = 7, HOLD_RATE = 4;
+/** holding is the main way to play: 8 circles a second (John 12/31: "a ton of them"). Tapping tops out at the same speed, so the game is about WHERE, not about fast fingers or auto-clickers */
+export const TAP_BURST = 4, TAP_REFILL = 8, HOLD_RATE = 8;
 
 /** original game's bad-word list, kept as is */
 export const BAD_WORDS = ['fuck', 'cock', 'pus', 'dick', 'bastard', 'cunt', 'ass', 'nig', 'bitch'];

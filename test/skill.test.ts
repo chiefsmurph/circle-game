@@ -36,7 +36,7 @@ it('the computers follow the person\'s tapping speed inside the round, slow or f
 });
 it('four on the board: each habit wins its share, and the person still gets close games', () => {
   const out: string[] = [], byHabit = [0, 0, 0];
-  for (const [human, speed] of [[-0.4, 1], [0.1, 1.5], [0.5, 3], [1, 5]] as [number, number][]) {
+  for (const [human, speed] of [[-0.4, 1], [0.1, 1.5], [0.5, 3], [1, 5], [-0.4, 8], [0.5, 8]] as [number, number][]) {
     let s = START_SKILL; const wins = [0, 0, 0, 0]; let n = 0;
     for (let i = 0; i < 110; i++) {
       const r = mulberry32(5000 + i * 11 + human * 100), g = createGame({ players: 4, orient: 'tall', roundTicks: 900 });

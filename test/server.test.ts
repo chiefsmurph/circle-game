@@ -262,7 +262,7 @@ describe('hostile clients', () => {
     await until(() => b.ends.length === 1, 5000);
     const elapsed = (Date.now() - t0) / 1000;
     const spam = b.taps.filter((t) => t[1] === a.seat).length, human = b.taps.filter((t) => t[1] === b.seat).length;
-    expect(spam).toBeLessThanOrEqual(7 + 8 * elapsed + 2);
+    expect(spam).toBeLessThanOrEqual(7 + 9 * elapsed + 2);
     expect(spam).toBeGreaterThan(0);
     expect(human).toBe(10);
     // and the server did not fall over

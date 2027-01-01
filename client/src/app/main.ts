@@ -339,13 +339,13 @@ function drawTitle() {
   for (const { btn, r } of T) R.pill(r[0], r[1], r[2], r[3], btn.label, btn.id === 'online', hit(r[0], r[1], r[2], r[3]), btn.id === 'scores' || btn.id === 'tapfour' ? (tall ? 46 : 28) : tall ? 64 : 40, btn.sub);
   if (tall) {
     const ly = T[T.length - 1].r[1] + T[T.length - 1].r[3] + (T.length > 3 ? 100 : 150);
-    wrap('Tap or hold to drop circles. New ones cover old ones. Most color wins.', 36).forEach((l, i) => R.text(l, geo.CW / 2, ly + i * 58, 42, '#fff', 'center', 0, 700));
+    wrap('Hold and drag to drop circles. New ones cover old ones. Most color wins.', 36).forEach((l, i) => R.text(l, geo.CW / 2, ly + i * 58, 42, '#fff', 'center', 0, 700));
     R.text(party, geo.CW / 2, 1890, 40, '#ffe81a', 'center', 0, 700);
     if (!touch) R.text('M mute   F fullscreen   Esc back', geo.CW / 2, ly + (T.length > 3 ? 150 : 215), 38, '#9a9a9a', 'center', 0, 400);
     return;
   }
   R.text(party, geo.CW / 2, 150, 30, '#ffe81a', 'center', 0, 700);
-  R.text('Tap or hold to drop circles. New ones cover old ones. Most color wins.', geo.CW / 2, 872, 30, '#fff', 'center', 0, 700);
+  R.text('Hold and drag to drop circles. New ones cover old ones. Most color wins.', geo.CW / 2, 872, 30, '#fff', 'center', 0, 700);
   R.text('1 play     2 play a friend     3 same screen     4 high scores     M mute     F fullscreen     Esc back', geo.CW / 2, 920, 22, '#9a9a9a', 'center', 0, 400);
 }
 
