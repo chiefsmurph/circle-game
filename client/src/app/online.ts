@@ -523,7 +523,7 @@ export class Online {
       c.save(); c.beginPath(); c.rect(geo.ax, geo.ay, geo.bw, geo.bh); c.clip(); c.globalAlpha = 0.1 + 0.07 * (1 - ph);
       R.text(String(Math.ceil(left)), geo.CW / 2, geo.ay + geo.bh / 2, 700 + 120 * (1 - ph), '#ff3b3b', 'center', 0); c.restore();
     }
-    if (!over) R.hudOnline(g, this.shown, rs.round, this.re?.wins ?? rs.wins, rs.names, rs.active, this.env.audio.muted, `${rs.size.toUpperCase()}  ${rs.speed.toUpperCase()}  ${Math.round(rs.roundTicks / TICK_RATE)}s`, left, rs.best);
+    if (!over) R.hudOnline(g, this.shown, rs.round, this.re?.wins ?? rs.wins, rs.names, rs.active, this.env.audio.muted, [[rs.size.toUpperCase(), 'size'], [rs.speed.toUpperCase(), 'speed'], [`${Math.round(rs.roundTicks / TICK_RATE)}s`, 'round']], left, rs.best);
     if (this.view === 'count') this.drawCount();
     else if (this.view === 'timeup') R.text('TIME!', geo.CW / 2, geo.CH / 2, 200, '#fff', 'center', 50);
     else if (this.view === 'reveal') this.drawReveal();

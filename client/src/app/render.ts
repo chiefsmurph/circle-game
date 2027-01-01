@@ -214,14 +214,17 @@ export class Renderer {
   }
 
   /** Online phone/computer layout (always the tall board): same strips as hudTall but with player names and only the players in this round. */
-  hudOnline(g: Game, shown: number[], round: number, wins: number[], names: string[], active: number[], muted: boolean, label: string, left: number, best = 5) {
+  hudOnline(g: Game, shown: number[], round: number, wins: number[], names: string[], active: number[], muted: boolean, specs: [string, string][], left: number, best = 5) {
     const c = this.ctx; c.setTransform(1, 0, 0, 1, 0, 0);
     const { ax, bw, ay, bh } = geo;
     const crit = left <= 5 && left > 0;
-    this.rrect(ax + 70, 34, 270, 76, 16); c.fillStyle = 'rgba(0,0,0,0.7)'; c.fill();
-    this.fitText(best === 1 ? 'CIRCLE BATTLE' : `ROUND ${round}/5`, ax + 90, 72, 40, 232, '#fff');
-    const mw = 150; // room for the round mute button in the top corner
-    this.fitText(label, ax + 350 + (bw - 350 - 210 - mw) / 2, 72, 34, bw - 350 - 230 - mw, '#fff', 'center');
+    const mw = 150, x1 = ax + bw - 210 - mw - 16; // room for the clock and the round mute button
+    let x0s = ax;
+    if (best > 1) { this.rrect(ax, 24, 230, 98, 16); c.fillStyle = 'rgba(0,0,0,0.7)'; c.fill(); this.fitText(`ROUND ${round}/${best}`, ax + 115, 74, 38, 200, '#fff', 'center'); x0s = ax + 242; }
+    // this round's settings: the word, and under it what it means (John 1/1/2027)
+    this.rrect(x0s, 24, x1 - x0s, 98, 16); c.fillStyle = 'rgba(0,0,0,0.7)'; c.fill();
+    const cw = (x1 - x0s) / specs.length;
+    specs.forEach(([value, what], i) => { const x = x0s + cw * (i + 0.5); this.fitText(value, x, 60, 42, cw - 16, '#fff', 'center'); this.fitText(what, x, 98, 27, cw - 12, '#ffe81a', 'center'); });
     const sec = crit ? left.toFixed(1) : String(Math.ceil(left));
     const pulse = crit ? 1 + 0.14 * Math.pow(Math.max(0, 1 - (left % 1)), 3) : 1, w = 210;
     this.rrect(ax + bw - w - mw, 14, w, 118, 20); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
