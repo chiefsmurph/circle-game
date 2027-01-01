@@ -115,7 +115,7 @@ export class Online {
     const mkTab = (t: HsTab, label: string) => { const c = el('button', 'chip', label); c.type = 'button'; c.dataset.tab = t; c.onclick = () => this.setTab(t); this.hsTabs.push(c); return c; };
     const row1 = el('div', 'chips tabs'), row2 = el('div', 'chips tabs'); row1.id = 'hs-tabs';
     for (const w of WIN_WINDOWS) row1.appendChild(mkTab(w, WIN_LABEL[w][0]));
-    row2.append(mkTab('streaks', 'TOP STREAKS'), mkTab('overall', 'OVERALL'));
+    row2.append(mkTab('overall', 'OVERALL')); // top streaks dropped (John 12/31): one all-time list is enough
     hc.append(row1, row2);
     this.hsNote = el('p', 'dim'); this.hsNote.id = 'hs-note'; hc.appendChild(this.hsNote);
     this.hsEmpty = el('p', '', 'nobody yet. go win one.'); this.hsEmpty.id = 'hs-empty'; this.hsEmpty.hidden = true; hc.appendChild(this.hsEmpty);
@@ -247,7 +247,7 @@ export class Online {
     for (const c of this.hsTabs) c.classList.toggle('on', c.dataset.tab === t);
     this.hsBody.replaceChildren();
     const loaded = isWin ? this.winners[w] : undefined;
-    this.hsNote.textContent = isWin ? `most matches won ${WIN_LABEL[w][1]}` : t === 'streaks' ? 'top streaks this week (reset every Sunday night)' : 'top players overall';
+    this.hsNote.textContent = isWin ? `most matches won ${WIN_LABEL[w][1]}` : 'best scores of all time';
     const empty = isWin && !!loaded && loaded.length === 0;
     this.hsEmpty.hidden = !empty; this.hsTable.hidden = empty;
     if (empty) return;

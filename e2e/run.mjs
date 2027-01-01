@@ -150,7 +150,7 @@ async function chatScenario() {
     await W.pressBtn('scores'); await W.waitDom('#hs-body');
     await W.page.waitForFunction(() => document.querySelectorAll('#hs-body tr').length >= 2, null, { timeout: 8000 });
     const tabs = await W.page.$$eval('#scr-hs .chip', (e) => e.map((x) => x.textContent));
-    ok('board: tabs are LAST HOUR, 24 HOURS, 7 DAYS, 30 DAYS then the two old lists', JSON.stringify(tabs) === JSON.stringify(['LAST HOUR', '24 HOURS', '7 DAYS', '30 DAYS', 'TOP STREAKS', 'OVERALL']), tabs.join('|'));
+    ok('board: tabs are LAST HOUR, 24 HOURS, 7 DAYS, 30 DAYS then OVERALL', JSON.stringify(tabs) === JSON.stringify(['LAST HOUR', '24 HOURS', '7 DAYS', '30 DAYS', 'OVERALL']), tabs.join('|'));
     ok('board: 24 HOURS is the default tab and lists the match winner', (await W.page.getAttribute('#scr-hs .chip.on', 'data-tab')) === 'day' && (await W.page.textContent('#hs-body')).includes(nA), await W.page.textContent('#hs-body'));
     await W.shot('chat-board-rows');
     await W.page.click('#hs-close'); await sleep(200);
