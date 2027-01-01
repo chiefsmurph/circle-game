@@ -54,7 +54,7 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
   // ---------- http: static files only. No admin routes, no database dumps. ----------
   const staticDir = opts.staticDir ?? null;
   const classicDir = opts.classicDir ?? null;
-  const csp = "default-src 'self'; script-src 'self' https://stats.chiefsmurph.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self' ws: wss: https://stats.chiefsmurph.com; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+  const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self' ws: wss:; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
   const router = express.Router();
   router.use((_req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin'); next(); });
   if (classicDir && fs.existsSync(classicDir)) router.use('/classic', express.static(classicDir, { index: 'index.html' }));
