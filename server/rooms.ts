@@ -62,6 +62,7 @@ export class Room {
   chatBucket = new Map<number, { t: number; n: number }>();
   closed = false;
   lastHumans = 0;
+  gameId = rid(6);
   spread = 0.15; // this game's amount of randomness in the computers' tapping speed
   filling = false;
   winnerSeat = -1; // main room, after a match: the human who won it picks the next game's settings
@@ -107,6 +108,7 @@ export class Room {
     conn.socket.join(this.chan);
     if (this.hostSeat < 0 && this.kind === 'private') this.hostSeat = i;
     this.rooms.register(token, this, i);
+    const u = conn.username; if (u && !this.rooms.rates.has(u)) this.ctx.store.profile(u).then((p) => { if (p.speed && !this.rooms.rates.has(u)) this.rooms.rates.set(u, p.speed); }).catch(() => {}); // their usual speed from earlier days
     this.note(`${s.name} (${conn.score}) just joined.`);
     this.afterMembership(true);
     this.sendFullTo(conn);
@@ -276,7 +278,7 @@ export class Room {
     if (this.closed || !this.canStart()) { this.phase = 'lobby'; this.broadcastState(); return; }
     for (const s of this.seatList()) { if (s.botLeaving) { BOTS_IN_USE.delete(s.name); this.seats[s.seat] = null; } }
     if (this.resetAfter) { this.resetMatch(); this.resetAfter = false; }
-    if (this.roundsPlayed === 0) { this.wins.fill(0); this.totals.fill(0); this.spread = gameSpread(this.rng); }
+    if (this.roundsPlayed === 0) { this.wins.fill(0); this.totals.fill(0); this.spread = gameSpread(this.rng); this.gameId = rid(6); }
     const part = this.playable();
     this.active = part.map((s) => s.seat).sort((a, b) => a - b);
     for (const s of this.seatList()) { s.inRound = this.active.includes(s.seat); s.queue.length = 0; s.held = false; }
@@ -360,7 +362,7 @@ export class Room {
   private endRound(g: Game) {
     const counts = Array.from({ length: MAX_SEATS }, (_, i) => (i < g.n ? g.counts[i] : 0));
     const res = this.scoreRound(g, counts);
-    this.learn(counts);
+    this.learn(counts); this.keepHistory(res);
     this.phase = 'reveal'; this.game = null;
     this.roundsPlayed++;
     this.io.to(this.chan).emit('roundEnd', res);
@@ -369,6 +371,12 @@ export class Room {
     this.timer = setTimeout(() => this.afterReveal(res.matchOver), this.T.revealMs);
   }
 
+  /** remember how each person played, for grouping similar people later */
+  private keepHistory(res: RoundEnd) {
+    const act = this.seatList().filter((s) => res.active.includes(s.seat)), people = act.filter((s) => !s.bot);
+    const rows = people.filter((s) => s.username && !s.left && s.tapTicks.length).map((s) => ({ username: s.username!, game: this.gameId, seconds: Math.round(this.roundTicks / TICK_RATE), taps: s.tapTicks.length, people: people.length, computers: act.length - people.length, won: res.winners.length === 1 && res.winners[0] === s.seat, pct: res.pct[s.seat] }));
+    if (rows.length) this.ctx.store.recordRounds(rows).catch((e: Error) => console.error('could not keep a round:', e.message));
+  }
   /** winners, win-by, per-seat percentages, match bookkeeping */
   scoreRound(g: Game, counts: number[]): RoundEnd {
     const cells = g.cells, act = this.active;

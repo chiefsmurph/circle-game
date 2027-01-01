@@ -7,7 +7,7 @@ import { io as ioc } from 'socket.io-client';
 const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
 const DESK = { viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 };
 const want = process.argv.slice(2);
-const rname = () => 'p' + Math.random().toString(36).slice(2, 8);
+const rname = () => 'p' + Math.random().toString().replace(/[2-9]/g, (d) => 'bdghjkmn'[+d - 2]).replace('.', '0').slice(2, 8);
 
 async function toLobbyAsHost(p, name, shots) {
   await p.pressBtn('friend');

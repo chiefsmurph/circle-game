@@ -43,7 +43,7 @@ export class Client {
   emit<T = any>(ev: string, data?: unknown): Promise<T> { return new Promise((res) => { this.s.timeout(3000).emit(ev, data, (err: unknown, r: T) => res(err ? (undefined as T) : r)); }); }
   async register(name?: string) {
     await this.connected();
-    this.name = name ?? 'u' + Math.random().toString(36).slice(2, 8) + (++seq);
+    this.name = name ?? 'u' + Math.random().toString().replace(/[2-9]/g, (d) => 'bdghjkmn'[+d - 2]).replace('.', '0').slice(2, 8) + (++seq);
     this.name = this.name.slice(0, 10);
     const r = await new Promise<any>((res) => { this.s.once('username-feedback', res); this.s.emit('usernameSubmit', { username: this.name }); });
     if (r.res !== 'good') throw new Error('register failed: ' + r.msg);

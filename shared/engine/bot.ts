@@ -55,14 +55,14 @@ export interface Bot {
   x: number; y: number;
   state: 'wait' | 'move' | 'hold';
   /** the people's taps per second, kept up to date by the server (undefined = the level's own speed); `near` = this round's bit above or below it; `due` = progress to the next tap */
-  rate?: number; near: number; due: number;
+  rate?: number; near: number; due: number; spread: number; mid: number; goal: number; // `near` drifts toward `goal`, a new one every second or two, always inside mid +- spread
   timer: number; tx: number; ty: number; holdFor: number; held: number; dodging: boolean;
 }
 
 export function createBot(id: number, level: Difficulty | number, rng: Rng, w = ARENA_W, h = ARENA_H, habit: Habit = 'even', spread = 0.15): Bot {
   const diff: Difficulty = typeof level === 'number' ? (level < 0.25 ? 'easy' : level < 0.75 ? 'medium' : 'hard') : level;
-  const low = typeof level === 'number' && level < 0 ? Math.max(level, MIN_SKILL) * 0.3 : 0; // a touch slower than a brand-new person
-  return { id, diff, habit, profile: typeof level === 'number' ? profileFor(level) : PROFILES[level], rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false, near: 1 + low + (2 * rng() - 1) * spread, due: 0.3 + 0.7 * rng() };
+  const low = typeof level === 'number' && level < 0 ? Math.max(level, MIN_SKILL) * 0.5 : 0; // a touch slower than a brand-new person
+  return { id, diff, habit, profile: typeof level === 'number' ? profileFor(level) : PROFILES[level], rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false, near: 1 + low + (2 * rng() - 1) * spread, spread, mid: 1 + low, goal: 1 + low + (2 * rng() - 1) * spread, due: 0.3 + 0.7 * rng() };
 }
 
 const holdTimeFor = (g: Game, r: number) => Math.max(0, (r - g.startR) / g.growRate);
@@ -134,6 +134,10 @@ export function botStep(b: Bot, g: Game, dt: number): PlayerInput {
   const P = b.profile;
   let hold = false;
   if (g.mode === 'classic') {
+    if (b.rate !== undefined && b.spread > 0) { // each computer's own randomness, moving as the game goes on
+      if (b.rng() < dt / 1.5) b.goal = b.mid + (2 * b.rng() - 1) * b.spread;
+      b.near += (b.goal - b.near) * Math.min(1, dt * 2.5);
+    }
     if (b.rate !== undefined) { // follow the people: speeding up counts from the very next tick
       b.due -= dt * Math.min(MAX_RATE, Math.max(MIN_RATE, b.rate) * b.near * pace(b.habit, g.tick / g.roundTicks));
       if (b.state !== 'hold' && b.due <= 0) { pickSpot(b, g); b.state = 'hold'; hold = true; b.due = 0.7 + 0.6 * b.rng(); } else b.state = 'wait';

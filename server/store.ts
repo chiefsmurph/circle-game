@@ -8,6 +8,21 @@ export interface UserRow { username: string; handshake: string; score: number; g
 export interface StreakRow { username: string; dateset: string; games: number; points: number }
 export interface TopRow { username: string; score: number }
 
+/** one person's round, kept so players can be grouped by how they play (John 12/31) */
+export interface RoundRow { username: string; game: string; seconds: number; taps: number; people: number; computers: number; won: boolean; pct: number }
+/** what we know about how somebody plays; minutes and games over the last 24 h and 7 days; speed = taps per second over their last 7 games */
+export interface Profile { speed: number | null; games: number; winRate: number | null; firstPlayed: Date | null; games24h: number; minutes24h: number; games7d: number; minutes7d: number }
+export const SPEED_GAMES = 7;
+type Stored = RoundRow & { at: number };
+/** rows: newest first */
+export function profileOf(rows: Stored[], now = Date.now()): Profile {
+  const last = [...new Set(rows.map((r) => r.game))].slice(0, SPEED_GAMES), recent = rows.filter((r) => last.includes(r.game)), secs = recent.reduce((a, r) => a + r.seconds, 0);
+  const win = (ms: number) => { const w = rows.filter((r) => now - r.at <= ms); return { games: new Set(w.map((r) => r.game)).size, minutes: Math.round(w.reduce((a, r) => a + r.seconds, 0) / 6) / 10 }; };
+  const d = win(86_400_000), k = win(7 * 86_400_000);
+  return { speed: secs > 0 ? recent.reduce((a, r) => a + r.taps, 0) / secs : null, games: new Set(rows.map((r) => r.game)).size, winRate: rows.length ? rows.filter((r) => r.won).length / rows.length : null,
+    firstPlayed: rows.length ? new Date(Math.min(...rows.map((r) => r.at))) : null, games24h: d.games, minutes24h: d.minutes, games7d: k.games, minutes7d: k.minutes };
+}
+
 export interface Store {
   readonly kind: 'postgres' | 'memory';
   init(): Promise<void>;
@@ -23,6 +38,8 @@ export interface Store {
   /** a human won a whole match in a main room (never deletes anything) */
   /** beaten = how many PEOPLE were in the match besides the winner (computers never count): future crowns board */
   recordWin(username: string, at?: Date, beaten?: number): Promise<void>;
+  recordRounds(rows: RoundRow[]): Promise<void>;
+  profile(username: string): Promise<Profile>;
   /** top 10 by matches won in the rolling window, ties broken by the most recent win */
   recentWinners(win: WinWindow): Promise<WinRow[]>;
   close(): Promise<void>;
@@ -63,6 +80,9 @@ export class MemoryStore implements Store {
     for (const w of this.wins) if (w.at >= since) { const a = agg.get(w.username) ?? { username: w.username, wins: 0, last: 0 }; a.wins++; a.last = Math.max(a.last, w.at); agg.set(w.username, a); }
     return [...agg.values()].sort((a, b) => b.wins - a.wins || b.last - a.last).slice(0, 10).map((a) => ({ username: a.username, wins: a.wins }));
   }
+  rounds: Stored[] = [];
+  async recordRounds(rows: RoundRow[]) { for (const r of rows) this.rounds.unshift({ ...r, at: Date.now() }); }
+  async profile(username: string) { return profileOf(this.rounds.filter((r) => r.username === username)); }
   async top() { return [...this.users].sort((a, b) => b.score - a.score).slice(0, 10).map((u) => ({ username: u.username, score: u.score })); }
   async close() {}
 }
@@ -81,6 +101,7 @@ export class PgStore implements Store {
     await this.pool.query('CREATE TABLE IF NOT EXISTS highscores (scoreId serial primary key, username VARCHAR(20) not null, handshake VARCHAR(40), dateset varchar(40), games INT, points INT, score INT)');
     await this.pool.query('CREATE TABLE IF NOT EXISTS players (playerId serial primary key, username VARCHAR(20) not null, handshake VARCHAR(40), dateset VARCHAR(20) not null, starscaught INT)');
     await this.ensureWins();
+    await this.ensureRounds();
   }
   winsOk = false;
   /** the one new table (recent winners). If it cannot be made the game still runs on Postgres; the board is just empty. */
@@ -103,6 +124,24 @@ export class PgStore implements Store {
       const r = await this.pool.query('SELECT username, count(*) AS wins, max(won_at) AS last FROM matchwins WHERE won_at >= $1 GROUP BY username ORDER BY count(*) DESC, max(won_at) DESC LIMIT 10', [new Date(Date.now() - WIN_WINDOW_MS[win])]);
       return r.rows.map((x) => ({ username: String(x.username), wins: Number(x.wins) || 0 }));
     } catch (e) { console.error('recent winners query failed:', (e as Error).message); return []; }
+  }
+  roundsOk = false;
+  /** new table, one row per person per round. If it cannot be made the game runs without it. */
+  async ensureRounds() {
+    try {
+      await this.pool.query('CREATE TABLE IF NOT EXISTS circle_rounds (id serial primary key, username VARCHAR(20) not null, played_at timestamptz not null default now(), game VARCHAR(16) not null, seconds INT not null, taps INT not null, people INT not null, computers INT not null, won BOOLEAN not null, pct REAL not null)');
+      await this.pool.query('CREATE INDEX IF NOT EXISTS circle_rounds_user ON circle_rounds (username, played_at)');
+      this.roundsOk = true;
+    } catch (e) { this.roundsOk = false; console.error('player history table unavailable:', (e as { code?: string }).code ?? (e as Error).message.split('\n')[0]); }
+  }
+  async recordRounds(rows: RoundRow[]) {
+    if (!this.roundsOk) return;
+    for (const r of rows) await this.pool.query('INSERT INTO circle_rounds (username, game, seconds, taps, people, computers, won, pct) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)', [r.username, r.game, r.seconds, r.taps, r.people, r.computers, r.won, r.pct]);
+  }
+  async profile(username: string) {
+    if (!this.roundsOk) return profileOf([]);
+    const r = await this.pool.query('SELECT * FROM circle_rounds WHERE username = $1 ORDER BY played_at DESC, id DESC LIMIT 5000', [username]);
+    return profileOf(r.rows.map((x) => ({ username, game: String(x.game), seconds: Number(x.seconds), taps: Number(x.taps), people: Number(x.people), computers: Number(x.computers), won: !!x.won, pct: Number(x.pct), at: new Date(x.played_at).getTime() })));
   }
   private row(r: Record<string, unknown>): UserRow {
     return { username: String(r.username), handshake: String(r.handshake ?? ''), score: Number(r.score) || 0, games: Number(r.games) || 0, points: Number(r.points) || 0 };

@@ -71,4 +71,13 @@ describe('recent winners table (new, additive)', () => {
       expect((await s.verify('oldtimer', '6c84fb90-12c4-11e1-840d-7b25c5ee775a'))?.score).toBe(412);
     } finally { console.error = orig; }
   });
+  it('keeps how people play: speed over the last 7 games, games and minutes in the last 24 h and 7 days', async () => {
+    const { store, pool } = await setup(); await store.ensureRounds(); expect(store.roundsOk).toBe(true);
+    const row = (game: string, taps: number, won = false) => ({ username: 'oldtimer', game, seconds: 15, taps, people: 2, computers: 2, won, pct: 30 });
+    await store.recordRounds([row('old', 150)]); await pool.query("UPDATE circle_rounds SET played_at = $1", [new Date(Date.now() - 3 * 86_400_000)]);
+    for (let i = 0; i < 7; i++) await store.recordRounds([row('g' + i, 45, i === 0), row('g' + i, 45)]);
+    const p = await store.profile('oldtimer');
+    expect(p.speed).toBeCloseTo(3); expect(p).toMatchObject({ games: 8, games24h: 7, minutes24h: 3.5, games7d: 8, minutes7d: 3.8 }); expect(p.winRate).toBeCloseTo(1 / 15);
+    expect((await store.profile('nobody')).speed).toBeNull();
+  });
 });

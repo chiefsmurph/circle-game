@@ -38,7 +38,7 @@ it('four on the board: each habit wins its share, and the person still gets clos
   const out: string[] = [], byHabit = [0, 0, 0];
   for (const [human, speed] of [[-0.4, 1], [0.1, 1.5], [0.5, 3], [1, 5]] as [number, number][]) {
     let s = START_SKILL; const wins = [0, 0, 0, 0]; let n = 0;
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 110; i++) {
       const r = mulberry32(5000 + i * 11 + human * 100), g = createGame({ players: 4, orient: 'tall', roundTicks: 900 });
       const bs = [createBot(0, human, r, g.w, g.h), ...HABITS.map((h, k) => createBot(k + 1, s, r, g.w, g.h, h))];
       const ticks: number[] = []; bs[0]!.near = 1;
@@ -57,4 +57,10 @@ it('each game draws its own amount of randomness, and the computers stay inside 
   const r = mulberry32(5), seen: number[] = [];
   for (let i = 0; i < 300; i++) { const sp = gameSpread(r); seen.push(sp); for (let k = 0; k < 3; k++) expect(Math.abs(createBot(k, 0.5, r, 900, 1300, 'even', sp).near - 1)).toBeLessThanOrEqual(sp + 1e-9); }
   expect(Math.min(...seen)).toBeLessThan(0.08); expect(Math.max(...seen)).toBeGreaterThan(0.32);
+});
+it('each computer drifts on its own as the game goes on, never outside the game\'s limit', () => {
+  const r = mulberry32(9), g = createGame({ players: 4, orient: 'tall', roundTicks: 900 }), bs = HABITS.map((h, k) => createBot(k, 0.5, r, g.w, g.h, h, 0.3)), lo = [9, 9, 9], hi = [0, 0, 0]; let apart = 0;
+  while (!g.over) { step(g, [...bs.map((b) => { b.rate = 3; return botStep(b, g, DT); }), { x: 0, y: 0, hold: false }]); bs.forEach((b, k) => { lo[k] = Math.min(lo[k]!, b.near); hi[k] = Math.max(hi[k]!, b.near); }); apart = Math.max(apart, Math.abs(bs[0]!.near - bs[1]!.near)); }
+  for (let k = 0; k < 3; k++) { expect(lo[k]!).toBeGreaterThanOrEqual(0.7 - 1e-9); expect(hi[k]!).toBeLessThanOrEqual(1.3 + 1e-9); expect(hi[k]! - lo[k]!).toBeGreaterThan(0.1); }
+  expect(apart).toBeGreaterThan(0.1);
 });
