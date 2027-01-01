@@ -254,17 +254,17 @@ describe('hostile clients', () => {
     expect(a.taps.filter((t) => t[1] === b.seat).length).toBe(0);
   });
 
-  it('flooding: a spammer is limited to a human-plausible tap rate; a fast human (8/s) is never limited', async () => {
+  it('flooding: a spammer is limited to a human-plausible tap rate; a fast human (7/s) is never limited', async () => {
     const { a, b } = await inPlay();
     const t0 = Date.now();
     for (let i = 0; i < 250; i++) a.s.emit('tap', { x: (i * 7) % 1000, y: (i * 13) % 1500, n: i + 1 });
-    for (let i = 0; i < 12; i++) { b.tap(50 + i * 70, 100 + i * 40, i + 1); await sleep(125); } // 8 taps per second
+    for (let i = 0; i < 10; i++) { b.tap(50 + i * 70, 100 + i * 40, i + 1); await sleep(143); } // 7 taps per second
     await until(() => b.ends.length === 1, 5000);
     const elapsed = (Date.now() - t0) / 1000;
     const spam = b.taps.filter((t) => t[1] === a.seat).length, human = b.taps.filter((t) => t[1] === b.seat).length;
-    expect(spam).toBeLessThanOrEqual(10 + 15 * elapsed + 2);
+    expect(spam).toBeLessThanOrEqual(7 + 8 * elapsed + 2);
     expect(spam).toBeGreaterThan(0);
-    expect(human).toBe(12);
+    expect(human).toBe(10);
     // and the server did not fall over
     expect((await (await mk()).create()).ok).toBe(true);
   });

@@ -7,12 +7,13 @@ import { partyLine } from './party';
 import { trackJoin } from './stats';
 import { Game } from '../../../shared/engine/game';
 import { Sim } from './sim';
-import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES, WIN_WINDOWS, WinRow, WinWindow } from '../../../shared/protocol';
+import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES, WIN_WINDOWS, WinRow, WinWindow, TAP_BURST, TAP_REFILL } from '../../../shared/protocol';
 import { Audio_ } from './audio';
 import { Fx } from './fx';
 import { geo, Input } from './input';
 import { forgetHandshake, loadAccount, loadToken, net, rememberedName, saveAccount, saveToken, Account } from './net';
-import { COLORS, drawSymbol } from './palette';
+import { COLORS, drawSymbol, NAMES } from './palette';
+import { leaderToCover, tipsFinished, tipsOn } from './tips';
 import { Renderer, YELLOW } from './render';
 
 const TICK_MS = 1000 / TICK_RATE;
@@ -45,6 +46,7 @@ export class Online {
   sim: Sim | null = null; view: View = 'menu'; viewT = 0; delay = 6; shown: number[] = []; seq = 0; ghosts: Ghost[] = []; confirmed = new Map<number, number>();
   active = false; started = false; connLost = false; lastBeep = 99; desync = 0; lastSide = 0;
   chat: { u: string; m: string }[] = []; scores: ScoreRow[] = []; top: TopRow[] = [];
+  tokens = TAP_BURST; tipSeat = -1; tipT = 0;
   banner = ''; bannerTimer = 0; link = ''; streak: Streak = { cur: { games: 0, points: 0 }, top: { games: 0, points: 0 } }; wantCode: string | null = null;
   // dom
   ui = document.getElementById('ui')!; S: Record<string, HTMLElement> = {};
@@ -268,7 +270,7 @@ export class Online {
     s.on('roundStart', (rs: RoundStart) => this.onRoundStart(rs));
     s.on('taps', (evs: TapEvent[]) => { if (!Array.isArray(evs)) return; this.sim?.add(evs); for (const e of evs) if (e[1] === this.room?.you && e[4]) this.confirmed.set(e[4], e[0]); });
     s.on('roundEnd', (re: RoundEnd) => this.onRoundEnd(re));
-    s.on('matchEnd', (m: MatchEnd) => { this.me = m; this.meAt = performance.now(); this.setView('matchEnd'); this.refreshUi(); });
+    s.on('matchEnd', (m: MatchEnd) => { if (tipsOn() && this.rs?.active.includes(this.room?.you ?? -1)) tipsFinished(); this.me = m; this.meAt = performance.now(); this.setView('matchEnd'); this.refreshUi(); });
     s.on('aborted', () => { this.setView('menu'); this.sim = null; this.re = null; this.status.textContent = 'The other players left. Waiting for more...'; this.refreshUi(); });
     s.on('kicked', () => { this.exit(); });
     s.on('chatMsg', (m: { username: string; msg: string }) => { this.chat.push({ u: String(m.username), m: String(m.msg) }); if (this.chat.length > 80) this.chat.shift(); this.renderChat(); });
@@ -335,14 +337,18 @@ export class Online {
       const target = Math.floor((net.serverNow() - this.rs.goAt) / TICK_MS) - this.delay;
       this.sim.advance(Math.max(0, target), (evs) => { for (const e of evs) if (e.type === 'place' && !this.env.muted()) this.env.audio.place(0.3 + 0.7 * Math.random()); });
       const q = inp.mouse.queue!, canTap = this.canTap();
+      if (canTap) inp.repeat(dt);
+      this.tokens = Math.min(TAP_BURST, this.tokens + dt * TAP_REFILL);
       while (q.length) {
         const t = q.shift()!;
-        if (!canTap) continue;
+        if (!canTap || this.tokens < 1) continue; // the server would refuse it: do not show it either
+        this.tokens -= 1;
         const x = Math.round(t.x), y = Math.round(t.y), n = ++this.seq;
         net.emit('tap', { x, y, n });
         this.ghosts.push({ n, x, y, t0: performance.now(), seat: this.room!.you });
         if (this.ghosts.length > 60) this.ghosts.shift();
       }
+      if (tipsOn() && canTap) this.coverTip(dt);
       if (this.sim.game.tick >= this.rs.roundTicks) this.setView('timeup');
     } else { inp.mouse.queue!.length = 0; }
     if (this.view === 'timeup' && this.viewT > 1.1 && this.re) this.setView('reveal');
@@ -358,6 +364,13 @@ export class Online {
     });
     inp.keyEdges.length = 0;
     if (now - this.lastSide > 150) { this.lastSide = now; this.renderSide(); }
+  }
+  /** first game: when somebody is ahead of you, say whose circles to cover (a few seconds, once a round) */
+  private coverTip(dt: number) {
+    const g = this.sim!.game, rs = this.rs!;
+    if (g.tick < 5) { this.tipSeat = -1; this.tipT = 0; }
+    if (this.tipSeat < 0 && g.tick > 2.5 * TICK_RATE) { this.tipSeat = leaderToCover(g.counts, rs.active, this.room!.you, g.cells); this.tipT = 0; }
+    if (this.tipSeat >= 0) this.tipT += dt;
   }
   canTap() { const me = this.room?.you ?? -1; return !!this.rs && me >= 0 && this.rs.active.includes(me) && this.view === 'play'; }
 
@@ -498,16 +511,17 @@ export class Online {
     else if (this.view === 'reveal') this.drawReveal();
     else if (this.view === 'matchEnd') this.drawMatchEnd();
     if (this.view === 'play' && !this.canTap()) { this.rrectBanner(this.rs!.active.includes(this.room?.you ?? -1) ? '' : 'WATCHING - you play next round'); }
+    if (this.view === 'play' && tipsOn() && this.canTap() && this.tipSeat >= 0 && this.tipT < 3.5) { const nm = NAMES[this.tipSeat]; this.rrectBanner(`${nm} IS WINNING. COVER ${nm}!`, COLORS[this.tipSeat]); }
     if (this.view === 'play' && !this.env.touchDev() && this.canTap() && this.env.input.pointerSeen) this.drawDot();
   }
   private drawDot() {
     const c = this.env.R.ctx, m = this.env.input.mouse, me = this.room?.you ?? 0;
     c.setTransform(1, 0, 0, 1, 0, 0); c.beginPath(); c.arc(geo.ax + m.x * geo.s, geo.ay + m.y * geo.s, 9, 0, 7); c.fillStyle = COLORS[me]; c.fill(); c.strokeStyle = '#fff'; c.lineWidth = 3; c.stroke();
   }
-  private rrectBanner(t: string) {
+  private rrectBanner(t: string, col = '#ffe81a') {
     if (!t) return; const { R } = this.env, c = R.ctx;
     R.rrect(geo.ax + 40, geo.ay + geo.bh - 150, geo.bw - 80, 110, 20); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
-    R.fitText(t, geo.CW / 2, geo.ay + geo.bh - 95, 42, geo.bw - 120, '#ffe81a', 'center');
+    R.fitText(t, geo.CW / 2, geo.ay + geo.bh - 95, 42, geo.bw - 120, col, 'center');
   }
   private centerText(t: string, dy: number) { if (t) this.env.R.text(t, geo.CW / 2, geo.CH / 2 + dy, 70, '#fff', 'center', 0); }
   private drawGhosts(g: Game) {
@@ -526,6 +540,12 @@ export class Online {
     c.save(); c.translate(geo.CW / 2, geo.CH / 2); c.scale(s, s); R.text(label, 0, 0, 300, n > 0 ? '#fff' : YELLOW, 'center', 40); c.restore();
     R.text(`ROUND ${this.rs!.round}`, geo.CW / 2, geo.CH / 2 - 230, 54, '#fff', 'center', 0);
     if (!this.rs!.active.includes(this.room?.you ?? -1)) this.rrectBanner('WATCHING - you play next round');
+    else if (tipsOn()) {
+      R.rrect(geo.ax + 40, geo.CH / 2 + 215, geo.bw - 80, 250, 24); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
+      R.fitText('NEW CIRCLES COVER OLD ONES', geo.CW / 2, geo.CH / 2 + 270, 56, geo.bw - 130, YELLOW, 'center');
+      R.fitText('MOST COLOR WINS', geo.CW / 2, geo.CH / 2 + 342, 56, geo.bw - 130, '#fff', 'center');
+      R.fitText('tap, or hold and drag', geo.CW / 2, geo.CH / 2 + 412, 44, geo.bw - 130, '#ccc', 'center');
+    }
   }
   private drawReveal() {
     const { R } = this.env, c = R.ctx, re = this.re!; c.setTransform(1, 0, 0, 1, 0, 0);
@@ -587,7 +607,7 @@ export class Online {
     return {
       active: this.active, settings: this.room?.settings ?? null, view: this.view, phase: this.room?.phase ?? null, code: this.room?.code ?? null, you: this.room?.you ?? -1, players: this.room?.players.map((p) => ({ name: p.name, seat: p.seat, bot: p.bot, wins: p.wins })) ?? [],
       tick: g?.tick ?? 0, counts: g ? Array.from(g.counts) : [], cells: g?.cells ?? 0, rebuilds: this.sim?.rebuilds ?? 0, ghosts: this.ghosts.length, delay: this.delay, rtt: net.rtt, offset: net.offset,
-      re: this.re, me: this.me, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null, onBreak: this.onBreak, lay: this.layDebug(), chatFocus: document.activeElement === this.dockInput || document.activeElement === this.chatInput, dockValue: this.dockInput.value,
+      re: this.re, me: this.me, tip: this.tipSeat, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, rs: this.rs ? { round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null, onBreak: this.onBreak, lay: this.layDebug(), chatFocus: document.activeElement === this.dockInput || document.activeElement === this.chatInput, dockValue: this.dockInput.value,
     };
   }
   /** px geometry of everything on the match-end screen, for the overlap checks */

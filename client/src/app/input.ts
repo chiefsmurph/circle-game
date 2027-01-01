@@ -1,4 +1,5 @@
 import { ARENAS, Orient } from '../../../shared/engine/config';
+import { HOLD_RATE } from '../../../shared/protocol';
 
 /** Screen geometry for the chosen layout. Wide: 1920x1080 canvas, 1920x900 arena at 92% in the red frame.
  *  Tall (phone upright): 1080x1920 canvas, 1085x1585 arena at 92%, top strip for the HUD, share bars below. */
@@ -50,6 +51,7 @@ export class Input {
       move(e); canvas.setPointerCapture?.(e.pointerId); e.preventDefault();
       this.down.add(e.pointerId);
       this.mouse.hold = true; this.mouse.pending = true; this.mouse.pressed = true;
+      this.heldFor = 0; // a new press starts its own rhythm
       const p = toCanvas(e); this.clicks.push(p);
       const q = this.mouse.queue!; if (q.length < 64) q.push(toArena(p));
     });
@@ -123,6 +125,15 @@ export class Input {
       s.pending = false; return { x: s.x, y: s.y, hold: false };
     }
     const hold = s.hold || s.pending; s.pending = false; return { x: s.x, y: s.y, hold };
+  }
+  private heldFor = 0;
+  /** hold to shoot: while a finger or button stays down, another circle every 1/HOLD_RATE s where it is now. Call once per tick during play. */
+  repeat(dt: number) {
+    const m = this.mouse; if (!m.hold) { this.heldFor = 0; return; }
+    this.heldFor += dt; if (this.heldFor < 1 / HOLD_RATE) return;
+    this.heldFor -= 1 / HOLD_RATE;
+    const j = () => (Math.random() - 0.5) * 8; // the exact same spot twice in a row does nothing, so a still finger wobbles a hair
+    m.queue!.push({ x: clamp(m.x + j(), 0, geo.aw), y: clamp(m.y + j(), 0, geo.ah) });
   }
   flush() { if (this.mouse.queue) this.mouse.queue.length = 0; this.mouse.qHeld = false; }
   endFrame() { this.keyEdges.length = 0; this.clicks.length = 0; for (const s of this.all()) { s.pressed = false; s.start = false; } }

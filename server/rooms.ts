@@ -9,7 +9,7 @@ import { createGame, Game, PlayerInput, step } from '../shared/engine/game';
 
 import { mulberry32 } from '../shared/engine/rng';
 import {
-  BANNERS, BOT_NAMES, CHAT_MAX, DEFAULT_ROOM_SETTINGS, GRACE_MS, MAX_SEATS, MAX_TAP_QUEUE, MatchEnd, Phase, PlayerInfo, ROUND_CHOICES,
+  BANNERS, BOT_NAMES, CHAT_MAX, DEFAULT_ROOM_SETTINGS, GRACE_MS, MAX_SEATS, MAX_TAP_QUEUE, TAP_BURST, TAP_REFILL, MatchEnd, Phase, PlayerInfo, ROUND_CHOICES,
   RoomSettings, RoomState, RoundEnd, RoundStart, SizeName, TapEvent, WinRow, WinWindow,
 } from '../shared/protocol';
 import { dateLabel, Store } from './store';
@@ -36,9 +36,9 @@ export interface Seat {
 }
 
 const TICK_MS = 1000 / TICK_RATE;
-const TAP_BURST = 10, TAP_REFILL = 15; // a fast human (about 8 taps/s) is never limited
 const ARENA = ARENAS.tall;
 const FILL_TO = 4; // two players is only reflexes; with four you have to choose whom to cover (John 12/31)
+const SRV_BURST = TAP_BURST + 3, SRV_REFILL = TAP_REFILL + 1; // a little looser than the client, so taps bunched up by the network still count
 const rid = (n: number) => randomBytes(n).toString('hex');
 
 export class Room {
@@ -103,7 +103,7 @@ export class Room {
     if (i < 0 && this.kind === 'main') { const b = this.staleBreak(); if (b) { this.kickBreak(b); i = this.free(); } }
     if (i < 0) return { ok: false, error: 'room is full' };
     const token = rid(12);
-    const s: Seat = { seat: i, name: conn.username ?? 'player', bot: null, botLeaving: false, conn, token, username: conn.username, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], tapTicks: [], held: false, tokens: TAP_BURST, refilled: Date.now() };
+    const s: Seat = { seat: i, name: conn.username ?? 'player', bot: null, botLeaving: false, conn, token, username: conn.username, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], tapTicks: [], held: false, tokens: SRV_BURST, refilled: Date.now() };
     this.seats[i] = s; conn.room = this; conn.seat = i; conn.token = token;
     conn.socket.join(this.chan);
     if (this.hostSeat < 0 && this.kind === 'private') this.hostSeat = i;
@@ -351,7 +351,7 @@ export class Room {
     const s = this.seats[seat];
     if (!s || s.bot || this.phase !== 'play' || !s.inRound || s.left || !this.game || this.game.over) return false;
     const now = Date.now();
-    s.tokens = Math.min(TAP_BURST, s.tokens + ((now - s.refilled) / 1000) * TAP_REFILL); s.refilled = now;
+    s.tokens = Math.min(SRV_BURST, s.tokens + ((now - s.refilled) / 1000) * SRV_REFILL); s.refilled = now;
     if (s.tokens < 1) return false;
     if (s.queue.length >= MAX_TAP_QUEUE) return false;
     s.tokens -= 1;

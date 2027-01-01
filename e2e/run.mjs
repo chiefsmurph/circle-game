@@ -286,6 +286,26 @@ try {
     ok('names: remembered on the device (no name box after a reload)', (await A.online()).account === nameA);
     await A.close(); await B.close();
   }
+  if (!want.length || want.includes('hold')) {
+    // a brand-new person holds down and drags: about 4 circles a second, tips in the first match only
+    for (const [label, opts] of [['phone', PHONE], ['computer', DESK]]) {
+      const P = new Player(browser, 'hold-' + label, opts, S.base); await P.open(); let taps = 0; 
+      const sent = (f) => { if (String(f.payload).includes('["tap"')) taps++; }; P.page.on('websocket', (w) => w.on('framesent', sent));
+      await P.pressOnline(); await P.waitDom('#name-input'); await P.page.fill('#name-input', rname()); await P.page.click('#name-go');
+      await P.page.waitForFunction(() => window.__cc.online().view === 'count', null, { timeout: 20000 }); await sleep(500); await P.shot('tip-1-count-' + label);
+      const g = await P.cc('c.geo()'), at = (x, y) => P.canvasPt(g.ax + x * g.s, g.ay + y * g.s);
+      await P.page.waitForFunction(() => window.__cc.online().view === 'play', null, { timeout: 15000 });
+      let p = await at(200, 300); await P.page.mouse.move(p.x, p.y); await P.page.mouse.down(); const t0 = Date.now();
+      for (let i = 0; i < 20; i++) { p = await at(200 + i * 30, 300 + i * 50); await P.page.mouse.move(p.x, p.y); await sleep(100); if (i === 10) await P.shot('hold-' + label); }
+      await sleep(1000); await P.page.waitForFunction(() => window.__cc.online().tip >= 0, null, { timeout: 4000 }).catch(() => {}); const tip = (await P.online()).tip; await P.shot('tip-2-cover-' + label); const n = taps, sec = (Date.now() - t0) / 1000; await P.page.mouse.up(); await sleep(700); const after = taps;
+      ok(`hold (${label}): holding and dragging shoots about 4 a second, also when the finger stands still`, n / sec > 3 && n / sec < 5, `${n} in ${sec.toFixed(1)} s`);
+      ok(`hold (${label}): letting go stops it`, after - n <= 1, `${after - n} more`);
+      ok(`tips (${label}): says whose circles to cover when somebody is ahead`, tip > 0, 'seat ' + tip);
+      await P.page.waitForFunction(() => window.__cc.online().view === 'matchEnd', null, { timeout: 120000 });
+      ok(`tips (${label}): gone for good after the first match`, (await P.page.evaluate(() => localStorage.getItem('cc.tipsDone'))) === '1');
+      ok(`hold (${label}): no page errors`, P.errs.length === 0, P.errs.join(' | ')); await P.close();
+    }
+  }
   if (!want.length || want.includes('offline')) {
     // single-player and same-screen must keep working with no server connection at all
     for (const [label, opts, how] of [['computer', DESK, 'mouse'], ['phone', PHONE, 'touch']]) {

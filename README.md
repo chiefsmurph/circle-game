@@ -63,3 +63,7 @@ part of the server. Run `npx cap sync android` on a machine with Android Studio 
 `circle_rounds` keeps one row per person per round (taps, seconds, people, computers, won, % of the board). `store.profile(name)` turns it into: taps per second over the last 7 games, games and minutes in the last 24 h and 7 days, win rate, first played. Only the speed is used today (the computers' starting pace).
 
 Plan for when there is a crowd (not built): rooms of 3 to 6, grouped by speed (last 7 games + this game) and how much they win, then by how long and how much they have played. Fit beats filling a room: two new people start their own room rather than joining three fast veterans.
+
+## Tap or hold, and first-game tips
+
+A tap drops one circle; holding (finger or mouse) keeps dropping 4 a second where the pointer is. Tapping tops out at 7 a second after a short burst (`TAP_BURST`, `TAP_REFILL`, `HOLD_RATE` in shared/protocol.ts; the server allows a hair more so network bunching never costs a tap). Until a device has finished its first match, the countdown says what wins and a banner names the leader to cover (`client/src/app/tips.ts`).
