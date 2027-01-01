@@ -192,6 +192,6 @@ describe('GET /online', () => {
     const a = await mk('JohnN'), b = await mk('kingjohn'), c = await mk('somebody'); for (const x of [a, b, c]) await x.joinMain();
     await until(() => c.state?.players.length === 3, 2000);
     const r = await (await fetch(`http://127.0.0.1:${gs.port}/circleclash/online`)).json();
-    expect(r).toEqual({ playing: 3, guests: 1 });
+    expect(r).toEqual({ playing: 3, guests: 1, games24h: 0 });
   });
 });

@@ -178,6 +178,20 @@ export function leaders(counts: ArrayLike<number>): number[] {
   return out;
 }
 
+/** There is always ONE winner (John 1/1/2027): most board, then fewer circles used, then the newest circle. -1 = nobody scored. */
+export function winnerOf(counts: ArrayLike<number>, placed: readonly { owner: number }[]): number {
+  const tied = leaders(counts); if (tied.length < 2) return tied[0] ?? -1;
+  const used = tied.map((p) => placed.reduce((a, c) => a + (c.owner === p ? 1 : 0), 0)), least = Math.min(...used), left = tied.filter((_, i) => used[i] === least);
+  for (let i = placed.length - 1; i >= 0; i--) if (left.includes(placed[i].owner)) return placed[i].owner;
+  return left[0];
+}
+/** Percentages to show, in steps of 0.1. If rounding makes somebody look level with the winner, the winner shows 0.1 more. */
+export function shownPct(counts: ArrayLike<number>, cells: number, winner: number): number[] {
+  const t = Array.from(counts, (c) => Math.round((c / cells) * 1000));
+  if (winner >= 0) t[winner] = Math.max(t[winner], ...t.map((v, i) => (i === winner ? 0 : v + 1)));
+  return t.map((v) => v / 10);
+}
+
 /** Recount the whole grid from scratch (used by tests to prove the incremental counts are exact). */
 export function recount(g: Game): number[] {
   const c = Array(g.n).fill(0);

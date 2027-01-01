@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createBot, botStep, Difficulty } from './bot';
 import { ARENA_H, ARENA_W, CELL, DT, GROW_SECONDS, MAX_R, ROUND_TICKS, sizeRadius, START_R, TOTAL_CELLS } from './config';
-import { createGame, Game, leaders, paint, PlayerInput, recount, step } from './game';
-import { matchOver, matchWinners, newMatch, recordRound } from './match';
+import { createGame, Game, leaders, shownPct, winnerOf, paint, PlayerInput, recount, step } from './game';
+import { matchOver, matchWinner, newMatch, recordRound } from './match';
 import { mulberry32 } from './rng';
 
 const idle = (n: number): PlayerInput[] => Array.from({ length: n }, () => ({ x: 0, y: 0, hold: false }));
@@ -69,12 +69,21 @@ describe('ties and winners', () => {
     expect(leaders([0, 0])).toEqual([]);
     expect(leaders([1, 9, 3])).toEqual([1]);
   });
-  it('tied round gives both a point; match picks by wins then area', () => {
+  it('an exact tie still has one winner: fewer circles, then the newest circle', () => {
+    const o = (...p: number[]) => p.map((owner) => ({ owner }));
+    expect(winnerOf([50, 50, 9], o(0, 1, 0, 2))).toBe(1); expect(winnerOf([50, 50], o(1, 0, 0, 1))).toBe(1); expect(winnerOf([50, 50], o(1, 0))).toBe(0);
+    expect(winnerOf([9, 50, 2], o(0, 1, 1, 1))).toBe(1); expect(winnerOf([0, 0], [])).toBe(-1); expect(winnerOf([5, 5], [])).toBe(0);
+  });
+  it('the winner always shows at least 0.1 more, and nobody else changes', () => {
+    expect(shownPct([2274, 1840, 2266, 1890], 10_000, 0)).toEqual([22.8, 18.4, 22.7, 18.9]);
+    expect(shownPct([500, 500], 1000, 1)).toEqual([50, 50.1]); expect(shownPct([300, 100], 1000, 0)).toEqual([30, 10]); expect(shownPct([0, 0], 1000, -1)).toEqual([0, 0]);
+  });
+  it('match: wins, then total area, then whoever won a round last; nobody scored = no winner', () => {
     const m = newMatch(3);
-    recordRound(m, [10, 10, 4]); recordRound(m, [3, 9, 8]); recordRound(m, [9, 2, 1]);
-    expect(m.wins).toEqual([2, 2, 0]);
-    expect(matchWinners(m)).toEqual([0]); // totals 22 vs 21
-    expect(matchOver(m)).toBe(false);
+    recordRound(m, [10, 9, 4]); recordRound(m, [3, 9, 8]); recordRound(m, [9, 2, 1]); recordRound(m, [0, 9, 1]);
+    expect(m.wins).toEqual([2, 2, 0]); expect(matchWinner(m)).toBe(1); expect(matchOver(m)).toBe(false); // totals 22 vs 29
+    const e = newMatch(2); recordRound(e, [5, 3]); recordRound(e, [3, 5]); expect(matchWinner(e)).toBe(1);
+    const z = newMatch(2); expect(recordRound(z, [0, 0])).toBe(-1); expect(matchWinner(z)).toBe(-1);
   });
   it('match ends at 3 wins or after 5 rounds', () => {
     const m = newMatch(2);

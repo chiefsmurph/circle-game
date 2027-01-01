@@ -9,6 +9,7 @@ import { ARENAS } from '../shared/engine/config';
 import { cleanChat, isFiniteNum, nameProblem } from './names';
 import { Conn, DEFAULT_TIMINGS, Rooms, Timings } from './rooms';
 import { MemoryStore, openStore, Store } from './store';
+import { statsPage } from './statspage';
 
 export interface ServerOptions {
   port?: number; host?: string;
@@ -18,8 +19,11 @@ export interface ServerOptions {
   staticDir?: string | null; // built client (dist/client)
   classicDir?: string | null; // John's original public/ folder, served at /classic/
   basePath?: string; // sub-path the site lives under
+  statsKey?: string; // John's private numbers page at /stats/<key>
   ownerNames?: string[]; // not counted as guests in GET /online (default: env CC_OWNER_NAMES or Johnn,KingJohn,KingJsDawg,dog,chiefsmu)
 }
+/** the secret part of John's numbers page, /stats/<key>; no key = no page */
+const KEY_OK = /^[a-z0-9]{16,64}$/;
 export interface GameServer { port: number; io: Server; rooms: Rooms; store: Store; http: http.Server; close(): Promise<void> }
 
 /** simple token bucket */
@@ -59,7 +63,17 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
     router.use(express.static(staticDir, { index: 'index.html', setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); else if (/\/assets\//.test(p)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
   }
   const owners = new Set((opts.ownerNames ?? (process.env.CC_OWNER_NAMES ?? 'Johnn,KingJohn,KingJsDawg,dog,chiefsmu').split(',')).map((n) => n.trim().toLowerCase()).filter(Boolean));
-  router.get('/online', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ playing: rooms.mainHumans(), guests: rooms.mainGuests(owners) }); });
+  // games in the last 24 hours, for the title screen: asked of the database at most once a minute
+  let day = 0, dayAt = -Infinity;
+  const games24h = async () => {
+    if (Date.now() - dayAt > 60_000) { dayAt = Date.now(); try { day = (await store.playStats()).windows.day.games; } catch (e) { console.error('could not count games:', (e as Error).message); } }
+    return day;
+  };
+  router.get('/online', async (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ playing: rooms.mainHumans(), guests: rooms.mainGuests(owners), games24h: await games24h() }); });
+  if (opts.statsKey && KEY_OK.test(opts.statsKey)) router.get('/stats/' + opts.statsKey, async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Robots-Tag', 'noindex'); res.setHeader('Referrer-Policy', 'no-referrer');
+    try { res.type('html').send(statsPage(await store.playStats(), rooms.mainHumans())); } catch { res.status(503).type('text').send('numbers are not available right now'); }
+  });
   router.get('/healthz', (_req, res) => { res.type('text').send('ok'); });
   app.use(base, router);
   app.use('/', router);

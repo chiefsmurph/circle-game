@@ -1,7 +1,7 @@
 import { Bot, botStep, createBot, Difficulty } from '../../../shared/engine/bot';
 import { DT, MAX_PLAYERS, MAX_ROUNDS, Orient, ROUND_OPTIONS, SIZES, Size, sizeRadius, TICK_RATE } from '../../../shared/engine/config';
-import { createGame, Game, GameEvent, paint, PlayerInput, step } from '../../../shared/engine/game';
-import { Match, matchOver, matchWinners, newMatch, recordRound } from '../../../shared/engine/match';
+import { createGame, Game, GameEvent, paint, PlayerInput, shownPct, step } from '../../../shared/engine/game';
+import { Match, matchOver, matchWinner, newMatch, recordRound } from '../../../shared/engine/match';
 import { mulberry32 } from '../../../shared/engine/rng';
 import { partyTime } from './party';
 import { startStats } from './stats';
@@ -175,16 +175,18 @@ function layout(): Layout {
 }
 /** Title buttons, in order (John 12/31: push everybody into the one big room). PLAY = the main room, where a computer fills in, so nobody
  *  waits and nothing says it is empty. SAME SCREEN needs one pointer per player, so it is hidden on a phone. */
+const SHOW_GAMES = 20; // a small number makes the game look empty, so it stays hidden until there are this many
+let gamesDay = 0; // games played in the last 24 hours
 let playingNow = 0; // people in the main room, asked every few seconds while the title is showing
 async function askPlaying() {
   if (scene !== 'title' || document.hidden) return;
-  try { const j = await (await fetch('online', { cache: 'no-store' })).json() as { playing?: unknown }; playingNow = typeof j.playing === 'number' && j.playing > 0 ? Math.floor(j.playing) : 0; } catch { playingNow = 0; }
+  try { const j = await (await fetch('online', { cache: 'no-store' })).json() as { playing?: unknown; games24h?: unknown }; gamesDay = typeof j.games24h === 'number' ? Math.floor(j.games24h) : 0; playingNow = typeof j.playing === 'number' && j.playing > 0 ? Math.floor(j.playing) : 0; } catch { playingNow = 0; }
 }
 /** the sister game; same name and account there */
 const toTapFour = () => { try { (window.top ?? window).location.href = '/tapfour/'; } catch { location.href = '/tapfour/'; } };
 type Btn = { id: 'online' | 'friend' | 'lo' | 'scores' | 'tapfour'; label: string; sub: string };
 function titleButtons(): Btn[] {
-  const b: Btn[] = [{ id: 'online', label: 'PLAY', sub: playingNow > 0 ? `${playingNow} playing now` : 'one big room, jump right in' }, { id: 'friend', label: 'PLAY A FRIEND', sub: 'send them a link' }];
+  const b: Btn[] = [{ id: 'online', label: 'PLAY', sub: playingNow > 0 ? `${playingNow} playing now` : gamesDay >= SHOW_GAMES ? `${gamesDay} games in the last 24 hours` : 'one big room, jump right in' }, { id: 'friend', label: 'PLAY A FRIEND', sub: 'send them a link' }];
   if (!touchDev()) b.push({ id: 'lo', label: 'SAME SCREEN', sub: '2 to 8 friends, one computer' });
   b.push({ id: 'scores', label: 'HIGH SCORES', sub: '' }); // smaller third button, no name needed
   b.push({ id: 'tapfour', label: 'TAP FOUR >', sub: '' }); // my other game
@@ -251,7 +253,7 @@ function update() {
     }
     case 'timeup':
       tickShown();
-      if (sceneT > 1.1) { shown = shown.map(() => 0); setScene('reveal'); roundWinners = recordRound(match, game.counts); }
+      if (sceneT > 1.1) { shown = shown.map(() => 0); setScene('reveal'); { const w = recordRound(match, game.counts, game.placed); roundWinners = w >= 0 ? [w] : []; } }
       break;
     case 'reveal': {
       const T = 2.4;
@@ -260,7 +262,7 @@ function update() {
       const done = sceneT > T + 0.5;
       // no settings between the rounds of a match; any press or 4.5 s moves on
       if (done && (nonMousePress() || input.clicks.length > 0 || sceneT > T + 4.5 || (auto && sceneT > T + 1))) {
-        if (matchOver(match)) { matchWin = matchWinners(match); setScene('matchEnd'); audio.fanfare(); audio.music('lobby'); }
+        if (matchOver(match)) { { const w = matchWinner(match); matchWin = w >= 0 ? [w] : []; } setScene('matchEnd'); audio.fanfare(); audio.music('lobby'); }
         else startRound();
       }
       break;
@@ -406,12 +408,12 @@ function drawReveal() {
   const c = R.ctx; c.setTransform(1, 0, 0, 1, 0, 0);
   const T = 2.4, k = Math.min(1, sceneT / T), e = 1 - Math.pow(1 - k, 3);
   const n = players.length, tall = geo.tall;
-  const cnt = game.counts, mx = Math.max(...cnt, 1);
+  const cnt = game.counts, mx = Math.max(...cnt, 1), pc = shownPct(cnt, totalCells(), roundWinners[0] ?? -1);
   const done = sceneT > T;
   if (tall) {
     R.text(`ROUND ${match.rounds} / ${MAX_ROUNDS}`, geo.CW / 2, 170, 42, '#fff', 'center', 0, 400);
     if (done) {
-      const t = roundWinners.length ? roundWinners.map(nameOf).join(' + ') + (roundWinners.length > 1 ? ' TIE' : ' WINS') : 'NOBODY SCORED';
+      const t = roundWinners.length ? nameOf(roundWinners[0]) + ' WINS' : 'NOBODY SCORED';
       const col = roundWinners.length === 1 ? COLORS[roundWinners[0]] : '#fff', sz = Math.max(40, Math.min(96, 960 / (t.length * 0.62)));
       const s = 1 + 0.15 * Math.max(0, 1 - (sceneT - T) * 4);
       c.save(); c.translate(geo.CW / 2, 270); c.scale(s, s); R.text(t, 0, 0, sz, col, 'center', 40); c.restore();
@@ -422,7 +424,7 @@ function drawReveal() {
       c.beginPath(); c.arc(112, l1, Math.min(32, rowH * 0.17), 0, 7); c.fillStyle = col; c.fill(); drawSymbol(c, i, 112, l1, 10, 'rgba(255,255,255,0.8)', 3);
       R.text(nameOf(i), 165, l1, 42, '#fff', 'left');
       for (let w = 0; w < match.wins[i]; w++) { c.beginPath(); c.arc(430 + w * 32, l1, 11, 0, 7); c.fillStyle = col; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke(); }
-      R.text(`${(cnt[i] / totalCells() * 100 * e).toFixed(1)}%`, 1010, l1, 48, '#fff', 'right', win ? 14 : 0);
+      R.text(`${(pc[i] * e).toFixed(1)}%`, 1010, l1, 48, '#fff', 'right', win ? 14 : 0);
       const len = (cnt[i] / mx) * e * 940;
       R.rrect(70, by, 940, bh, 12); c.fillStyle = 'rgba(255,255,255,0.12)'; c.fill();
       if (len > 4) { c.save(); R.rrect(70, by, Math.max(len, 24), bh, 12); if (win) { c.shadowColor = col; c.shadowBlur = 30; } c.fillStyle = col; c.fill(); if (win) { c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); } c.restore(); }
@@ -433,7 +435,7 @@ function drawReveal() {
   const rowH = Math.min(86, 560 / n), y0 = 300, bx = 540, bw = 880;
   R.text(`ROUND ${match.rounds} / ${MAX_ROUNDS}`, geo.CW / 2, 160, 36, '#fff', 'center', 0, 400);
   if (done) {
-    const t = roundWinners.length ? roundWinners.map(nameOf).join(' + ') + (roundWinners.length > 1 ? ' TIE' : ' WINS') : 'NOBODY SCORED';
+    const t = roundWinners.length ? nameOf(roundWinners[0]) + ' WINS' : 'NOBODY SCORED';
     const col = roundWinners.length === 1 ? COLORS[roundWinners[0]] : '#fff';
     const s = 1 + 0.15 * Math.max(0, 1 - (sceneT - T) * 4);
     c.save(); c.translate(geo.CW / 2, 225); c.scale(s, s); R.text(t, 0, 0, 92, col, 'center', 40); c.restore();
@@ -445,7 +447,7 @@ function drawReveal() {
     const len = (cnt[i] / mx) * e * (bw - 60);
     R.rrect(bx + 60, y - rowH * 0.26, bw - 60, rowH * 0.52, 10); c.fillStyle = 'rgba(255,255,255,0.12)'; c.fill();
     if (len > 4) { c.save(); R.rrect(bx + 60, y - rowH * 0.26, Math.max(len, 20), rowH * 0.52, 10); if (win) { c.shadowColor = col; c.shadowBlur = 30; } c.fillStyle = col; c.fill(); if (win) { c.lineWidth = 3; c.strokeStyle = '#fff'; c.stroke(); } c.restore(); }
-    R.text(`${(cnt[i] / totalCells() * 100 * e).toFixed(1)}%`, bx + bw + 30, y, Math.min(40, rowH * 0.5), '#fff', 'left', win ? 14 : 0);
+    R.text(`${(pc[i] * e).toFixed(1)}%`, bx + bw + 30, y, Math.min(40, rowH * 0.5), '#fff', 'left', win ? 14 : 0);
     for (let w = 0; w < match.wins[i]; w++) { c.beginPath(); c.arc(1590 + w * 28, y, 9, 0, 7); c.fillStyle = col; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke(); }
   }
   if (done) R.text('press any key or click for the next round', geo.CW / 2, 915, 24, '#aaa', 'center', 0, 400);
@@ -453,11 +455,11 @@ function drawReveal() {
 
 function drawMatchEnd() {
   const c = R.ctx; c.setTransform(1, 0, 0, 1, 0, 0);
-  const tie = matchWin.length > 1, col = tie ? '#fff' : COLORS[matchWin[0]], tall = geo.tall;
+  const none = !matchWin.length, col = none ? '#fff' : COLORS[matchWin[0]], tall = geo.tall;
   const n = players.length, L = layout();
   if (tall) {
-    R.text(tie ? 'DRAW!' : `${nameOf(matchWin[0])} WINS!`, geo.CW / 2, 225, 104 + Math.sin(time * 4) * 3, col, 'center', 46);
-    R.text(tie ? matchWin.map(nameOf).join(' + ') : (players[matchWin[0]].bot ? 'the computer takes the match' : 'MATCH WINNER'), geo.CW / 2, 308, 40, '#fff', 'center', 0, 400);
+    R.text(none ? 'NOBODY SCORED' : `${nameOf(matchWin[0])} WINS!`, geo.CW / 2, 225, 104 + Math.sin(time * 4) * 3, col, 'center', 46);
+    R.text(none ? '' : (players[matchWin[0]].bot ? 'the computer takes the match' : 'MATCH WINNER'), geo.CW / 2, 308, 40, '#fff', 'center', 0, 400);
     const cols = Math.min(4, n), cw = 1000 / cols;
     for (let i = 0; i < n; i++) {
       const x = 40 + (i % cols) * cw + cw / 2, y = 380 + Math.floor(i / cols) * 250, win = matchWin.includes(i);
@@ -470,8 +472,8 @@ function drawMatchEnd() {
     }
     R.text('NEXT GAME', geo.CW / 2, L.chips[0].y - 84, 42, '#fff', 'center');
   } else {
-    R.text(tie ? 'DRAW!' : `${nameOf(matchWin[0])} WINS!`, geo.CW / 2, 195, 112 + Math.sin(time * 4) * 3, col, 'center', 46);
-    R.text(tie ? matchWin.map(nameOf).join(' + ') : (players[matchWin[0]].bot ? 'the computer takes the match' : 'MATCH WINNER'), geo.CW / 2, 280, 30, '#fff', 'center', 0, 400);
+    R.text(none ? 'NOBODY SCORED' : `${nameOf(matchWin[0])} WINS!`, geo.CW / 2, 195, 112 + Math.sin(time * 4) * 3, col, 'center', 46);
+    R.text(none ? '' : (players[matchWin[0]].bot ? 'the computer takes the match' : 'MATCH WINNER'), geo.CW / 2, 280, 30, '#fff', 'center', 0, 400);
     const cw = Math.min(180, 1500 / n), x0 = geo.CW / 2 - (n * cw) / 2;
     for (let i = 0; i < n; i++) {
       const x = x0 + i * cw + cw / 2, win = matchWin.includes(i);

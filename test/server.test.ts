@@ -56,7 +56,8 @@ describe('a full match between two phones', () => {
       expect(Array.from({ length: start.n }, (_, i) => end.counts[i])).toEqual(brute);
       expect(b.ends[rounds - 1]).toEqual(end); // both see the same server result
       expect(end.pct.reduce((x, y) => x + y, 0)).toBeLessThanOrEqual(100.5);
-      const best = Math.max(...brute); expect(end.winners).toEqual(brute.map((c, i) => (c === best ? i : -1)).filter((i) => i >= 0 && best > 0));
+      const best = Math.max(...brute); expect(end.winners).toHaveLength(1); expect(brute[end.winners[0]]).toBe(best); // always one winner, and the screen says so
+      brute.forEach((_, i) => { if (i !== end.winners[0]) expect(end.pct[end.winners[0]]).toBeGreaterThan(end.pct[i]); });
       await a.waitPhase('count', 4000).catch(() => {});
     }
     await until(() => a.matchEnds.length > 0, 5000, 'matchEnd');

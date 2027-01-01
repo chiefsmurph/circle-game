@@ -584,7 +584,7 @@ export class Online {
     if (this.rs?.best !== 1) R.text(`ROUND ${re.round} / ${MAX_ROUNDS}`, geo.CW / 2, 170, 42, '#fff', 'center', 0, 400);
     const names = re.names, act = re.active;
     if (done) {
-      const w = re.winners, t = w.length ? w.map((i) => names[i]).join(' + ') + (w.length > 1 ? ' TIE' : ' WINS') : 'NOBODY SCORED';
+      const w = re.winners, t = w.length ? names[w[0]] + ' WINS' : 'NOBODY SCORED';
       const col = w.length === 1 ? COLORS[w[0]] : '#fff', pop = 1 + 0.15 * Math.max(0, 1 - (this.viewT - T) * 4);
       c.save(); c.translate(geo.CW / 2, 270); c.scale(pop, pop); R.fitText(t, 0, 0, 96, 960, col, 'center'); c.restore();
       if (w.length === 1 && re.winByPerc > 0) R.text(`won by ${re.winByPerc}%`, geo.CW / 2, 350, 44, '#fff', 'center', 0, 400);
@@ -605,9 +605,9 @@ export class Online {
   private drawMatchEnd() {
     const { R } = this.env, c = R.ctx, m = this.me!; c.setTransform(1, 0, 0, 1, 0, 0);
     const dk = this.mlay.docked; // phones: compact, chat sits under it
-    const tie = m.winners.length > 1, col = tie ? '#fff' : COLORS[m.winners[0]];
-    c.save(); R.fitText(tie ? 'DRAW!' : `${m.names[m.winners[0]]} WINS!`, geo.CW / 2, dk ? 205 : 225, (dk ? 92 : 104) + Math.sin(this.viewT * 4) * 3, 980, col, 'center'); c.restore();
-    const one = m.best === 1, line = this.beat && this.myWin() ? `YOU WON TOO. TELL ${this.beat.toUpperCase()}!` : tie ? m.winners.map((i) => m.names[i]).join(' + ') : one ? '' : 'MATCH WINNER';
+    const none = !m.winners.length, col = none ? '#fff' : COLORS[m.winners[0]];
+    c.save(); R.fitText(none ? 'NOBODY SCORED' : `${m.names[m.winners[0]]} WINS!`, geo.CW / 2, dk ? 205 : 225, (dk ? 92 : 104) + Math.sin(this.viewT * 4) * 3, 980, col, 'center'); c.restore();
+    const one = m.best === 1, line = this.beat && this.myWin() ? `YOU WON TOO. TELL ${this.beat.toUpperCase()}!` : none || one ? '' : 'MATCH WINNER';
     R.text(line, geo.CW / 2, dk ? 275 : 318, dk ? 36 : 40, '#fff', 'center', 0, 400);
     const act = m.active, cols = Math.min(3, act.length), cw = 1000 / cols, y0 = dk ? 355 : 420, rowH = dk ? 235 : 300;
     act.forEach((i, k) => {

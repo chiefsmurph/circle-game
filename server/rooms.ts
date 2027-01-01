@@ -6,7 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { createBot, HABITS, type Habit, botStep, Bot, nextSkill, START_SKILL, START_USE, nextUse, gameSpread } from '../shared/engine/bot';
 import { LEND, refill, STACK } from '../shared/engine/stack';
 import { ARENAS, DT, MAX_ROUNDS, TICK_RATE, WINS_NEEDED } from '../shared/engine/config';
-import { createGame, Game, PlayerInput, step } from '../shared/engine/game';
+import { createGame, Game, PlayerInput, shownPct, step, winnerOf } from '../shared/engine/game';
+import { matchWinner } from '../shared/engine/match';
 
 import { mulberry32 } from '../shared/engine/rng';
 import {
@@ -53,6 +54,7 @@ export class Room {
   goAt = 0;
   roundNo = 0;
   wins = Array(MAX_SEATS).fill(0) as number[];
+  won: number[] = []; // who won each round, in order
   totals = Array(MAX_SEATS).fill(0) as number[]; // sum of per-round percentages
   roundsPlayed = 0;
   log: TapEvent[] = [];
@@ -277,7 +279,7 @@ export class Room {
     for (const t of [this.timer, this.startTimer]) if (t) clearTimeout(t);
     this.timer = null; this.startTimer = null; this.startsAt = 0;
   }
-  resetMatch() { this.wins.fill(0); this.totals.fill(0); this.roundsPlayed = 0; }
+  resetMatch() { this.wins.fill(0); this.totals.fill(0); this.won = []; this.roundsPlayed = 0; }
   abort() {
     this.clearTimers(); this.game = null; this.phase = 'lobby'; this.resetMatch(); this.active = [];
     for (const s of this.seatList()) { s.inRound = false; if (s.left) this.seats[s.seat] = null; else if (s.botLeaving) { BOTS_IN_USE.delete(s.name); this.seats[s.seat] = null; } }
@@ -289,7 +291,7 @@ export class Room {
     if (this.closed || !this.canStart()) { this.phase = 'lobby'; this.broadcastState(); return; }
     for (const s of this.seatList()) { if (s.botLeaving) { BOTS_IN_USE.delete(s.name); this.seats[s.seat] = null; } }
     if (this.resetAfter) { this.resetMatch(); this.resetAfter = false; }
-    if (this.roundsPlayed === 0) { this.wins.fill(0); this.totals.fill(0); this.spread = gameSpread(this.rng); this.gameId = rid(6); }
+    if (this.roundsPlayed === 0) { this.wins.fill(0); this.totals.fill(0); this.won = []; this.spread = gameSpread(this.rng); this.gameId = rid(6); }
     const part = this.playable();
     this.active = part.map((s) => s.seat).sort((a, b) => a - b);
     for (const s of this.seatList()) { s.inRound = this.active.includes(s.seat); s.queue.length = 0; s.held = false; }
@@ -392,14 +394,13 @@ export class Room {
   /** winners, win-by, per-seat percentages, match bookkeeping */
   scoreRound(g: Game, counts: number[]): RoundEnd {
     const cells = g.cells, act = this.active;
-    const best = Math.max(0, ...act.map((i) => counts[i]));
-    const winners = best > 0 ? act.filter((i) => counts[i] === best) : [];
-    for (const w of winners) this.wins[w]++;
-    const pct = counts.map((c) => Math.round((c / cells) * 1000) / 10);
+    const top = winnerOf(counts, g.placed), winners = top >= 0 ? [top] : [];
+    for (const w of winners) { this.wins[w]++; this.won.push(w); }
+    const pct = shownPct(counts, cells, top);
     for (const i of act) this.totals[i] += (counts[i] / cells) * 100;
     const sorted = act.map((i) => counts[i]).sort((a, b) => b - a), sum = act.reduce((a, i) => a + counts[i], 0);
     const diff = (sorted[0] ?? 0) - (sorted[1] ?? 0);
-    const winBy = Math.round((diff / cells) * 16000); // original: pixel difference / 10 on a ~400x400 board
+    const winBy = Math.max(winners.length, Math.round((diff / cells) * 16000)); // original: pixel difference / 10 on a ~400x400 board
     const winByPerc = sum > 0 ? Math.round((diff / sum) * 100) : 0; // original: winBy / sum * 100
     const over = this.settings.best === 1 || this.roundsPlayed + 1 >= MAX_ROUNDS || act.some((i) => this.wins[i] >= WINS_NEEDED);
     return {
@@ -418,12 +419,10 @@ export class Room {
     if (this.playable().length < 2 || this.connectedHumans().length < 1) { this.abort(); this.broadcastState(); this.rooms.cleanup(this); return; }
     if (this.resetAfter) { this.resetMatch(); this.resetAfter = false; matchOver = false; }
     if (matchOver) {
-      const act = this.active, bw = Math.max(...act.map((i) => this.wins[i]));
-      let cand = act.filter((i) => this.wins[i] === bw && this.seats[i]);
-      const bt = Math.max(...cand.map((i) => this.totals[i])); cand = cand.filter((i) => this.totals[i] === bt);
+      const act = this.active, champ = matchWinner(this, act.filter((i) => this.seats[i])), cand = champ >= 0 ? [champ] : [];
       const quick = this.settings.best === 1; this.picked = false;
       const msg: MatchEnd = {
-        winners: cand, wins: [...this.wins], avgPct: this.totals.map((t) => Math.round((t / Math.max(1, this.roundsPlayed)) * 10) / 10),
+        winners: cand, wins: [...this.wins], avgPct: quick ? shownPct(this.totals, 100, champ) : this.totals.map((t) => Math.round((t / Math.max(1, this.roundsPlayed)) * 10) / 10),
         names: this.names(), active: [...act], nextIn: quick ? this.T.gameEndMs : this.T.matchEndMs, best: this.settings.best,
       };
       this.winnerSeat = cand.length === 1 && !this.seats[cand[0]]?.bot ? cand[0] : -1;

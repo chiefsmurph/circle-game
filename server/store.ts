@@ -23,6 +23,24 @@ export function profileOf(rows: Stored[], now = Date.now()): Profile {
     firstPlayed: rows.length ? new Date(Math.min(...rows.map((r) => r.at))) : null, games24h: d.games, minutes24h: d.minutes, games7d: k.games, minutes7d: k.minutes };
 }
 
+/** games played in the last 24 h / 7 d / 30 d / 1 y. withPeople = games with two or more real people in them */
+export const PLAY_WINDOWS = { day: 1, week: 7, month: 30, year: 365 } as const;
+export type PlayWindow = keyof typeof PLAY_WINDOWS;
+export interface PlayCount { games: number; withPeople: number; players: number }
+export interface PlayStats { windows: Record<PlayWindow, PlayCount>; days: { day: string; games: number; withPeople: number }[]; since: Date | null }
+type PlayRow = { game: string; username: string; people: number; at: number };
+const DAY_MS = 86_400_000, laDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' });
+/** days = the last 30 in Los Angeles, oldest first; a game counts on the day it started */
+export function playStatsOf(rows: PlayRow[], now = Date.now()): PlayStats {
+  const count = (ms: number): PlayCount => { const w = rows.filter((r) => now - r.at <= ms); return { games: new Set(w.map((r) => r.game)).size, withPeople: new Set(w.filter((r) => r.people > 1).map((r) => r.game)).size, players: new Set(w.map((r) => r.username)).size }; };
+  const games = new Map<string, { at: number; people: number }>();
+  for (const r of rows) { const g = games.get(r.game); games.set(r.game, { at: Math.min(r.at, g?.at ?? r.at), people: Math.max(r.people, g?.people ?? 0) }); }
+  const noon = Date.parse(laDay.format(now) + 'T12:00:00Z'), days = Array.from({ length: 30 }, (_, i) => ({ day: new Date(noon - (29 - i) * DAY_MS).toISOString().slice(0, 10), games: 0, withPeople: 0 })), byDay = new Map(days.map((d) => [d.day, d]));
+  for (const g of games.values()) { const d = byDay.get(laDay.format(g.at)); if (d) { d.games++; if (g.people > 1) d.withPeople++; } }
+  const windows = Object.fromEntries((Object.keys(PLAY_WINDOWS) as PlayWindow[]).map((k) => [k, count(PLAY_WINDOWS[k] * DAY_MS)])) as PlayStats['windows'];
+  return { windows, days, since: rows.length ? new Date(rows.reduce((a, r) => Math.min(a, r.at), Infinity)) : null };
+}
+
 export interface Store {
   readonly kind: 'postgres' | 'memory';
   init(): Promise<void>;
@@ -40,6 +58,7 @@ export interface Store {
   recordWin(username: string, at?: Date, beaten?: number): Promise<void>;
   recordRounds(rows: RoundRow[]): Promise<void>;
   profile(username: string): Promise<Profile>;
+  playStats(): Promise<PlayStats>;
   /** top 10 by matches won in the rolling window, ties broken by the most recent win */
   recentWinners(win: WinWindow): Promise<WinRow[]>;
   close(): Promise<void>;
@@ -83,6 +102,7 @@ export class MemoryStore implements Store {
   rounds: Stored[] = [];
   async recordRounds(rows: RoundRow[]) { for (const r of rows) this.rounds.unshift({ ...r, at: Date.now() }); }
   async profile(username: string) { return profileOf(this.rounds.filter((r) => r.username === username)); }
+  async playStats() { return playStatsOf(this.rounds); }
   async top() { return [...this.users].sort((a, b) => b.score - a.score).slice(0, 10).map((u) => ({ username: u.username, score: u.score })); }
   async close() {}
 }
@@ -142,6 +162,11 @@ export class PgStore implements Store {
     if (!this.roundsOk) return profileOf([]);
     const r = await this.pool.query('SELECT * FROM circle_rounds WHERE username = $1 ORDER BY played_at DESC, id DESC LIMIT 5000', [username]);
     return profileOf(r.rows.map((x) => ({ username, game: String(x.game), seconds: Number(x.seconds), taps: Number(x.taps), people: Number(x.people), computers: Number(x.computers), won: !!x.won, pct: Number(x.pct), at: new Date(x.played_at).getTime() })));
+  }
+  async playStats() {
+    if (!this.roundsOk) return playStatsOf([]);
+    const r = await this.pool.query('SELECT game, username, people, played_at FROM circle_rounds WHERE played_at >= $1', [new Date(Date.now() - PLAY_WINDOWS.year * DAY_MS)]);
+    return playStatsOf(r.rows.map((x) => ({ game: String(x.game), username: String(x.username), people: Number(x.people), at: new Date(x.played_at).getTime() })));
   }
   private row(r: Record<string, unknown>): UserRow {
     return { username: String(r.username), handshake: String(r.handshake ?? ''), score: Number(r.score) || 0, games: Number(r.games) || 0, points: Number(r.points) || 0 };
