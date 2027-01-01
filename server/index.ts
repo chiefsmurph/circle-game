@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { Server, Socket } from 'socket.io';
 import { BANNERS, CHAT_MAX, WIN_WINDOWS, WinWindow } from '../shared/protocol';
 import { ARENAS } from '../shared/engine/config';
+import { playAlert, type Send } from './alert';
 import { cleanChat, isFiniteNum, listed, nameProblem } from './names';
 import { Conn, DEFAULT_TIMINGS, Rooms, Timings } from './rooms';
 import { MemoryStore, openStore, Store } from './store';
@@ -20,6 +21,7 @@ export interface ServerOptions {
   classicDir?: string | null; // John's original public/ folder, served at /classic/
   basePath?: string; // sub-path the site lives under
   statsKey?: string; // John's private numbers page at /stats/<key>
+  alert?: Send | null; // emails John when somebody starts playing
   ownerNames?: string[]; // not counted as guests in GET /online (default: env CC_OWNER_NAMES or Johnn,KingJohn,KingJsDawg,dog,chiefsmu)
 }
 /** the secret part of John's numbers page, /stats/<key>; no key = no page */
@@ -63,6 +65,7 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
     router.use(express.static(staticDir, { index: 'index.html', setHeaders: (res, p) => { if (p.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache'); else if (/\/assets\//.test(p)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
   }
   const owners = new Set((opts.ownerNames ?? (process.env.CC_OWNER_NAMES ?? 'Johnn,KingJohn,KingJsDawg,dog,chiefsmu').split(',')).map((n) => n.trim().toLowerCase()).filter(Boolean));
+  const startedPlaying = playAlert('Circle Battle', 'https://circlebattle.com/', opts.alert ?? null, owners);
   // games in the last 24 hours, for the title screen: asked of the database at most once a minute
   let day = 0, dayAt = -Infinity;
   const games24h = async () => {
@@ -136,6 +139,7 @@ export async function createGameServer(opts: ServerOptions = {}): Promise<GameSe
       const done = (o: object) => { if (typeof ack === 'function') ack(o); };
       if (!r) return done({ ok: false, error: 'no such game' });
       const res = r.join(conn);
+      if (res.ok && conn.username) startedPlaying(conn.username);
       done(res.ok ? { ok: true, code: r.code, kind: r.kind } : { ok: false, error: res.error });
     };
     socket.on('play', (data: unknown, ack: unknown) => {
