@@ -267,19 +267,19 @@ try {
     for (let i = 0; i < 14; i++) { await A.arenaTap(60 + Math.random() * 960, 60 + Math.random() * 1460); await sleep(250); }
     await A.shot('main-5-mid-round-vs-computer');
     await B.open(S.base); const nameB = rname(); await B.pressOnline(); await B.waitDom('#name-input'); await B.page.fill('#name-input', nameB); await B.page.click('#name-go');
-    await A.page.waitForFunction(() => { const s = window.__cc.online(); return s.players.length === 3 && s.players.filter((p) => p.bot).length === 1; }, null, { timeout: 25000 });
+    await A.page.waitForFunction(() => { const s = window.__cc.online(); return s.players.length === 4 && s.players.filter((p) => p.bot).length === 2; }, null, { timeout: 25000 });
     st = await A.online();
-    ok('main room: the computer stays as the third player for two people', st.players.filter((p) => p.bot).length === 1 && st.players.length === 3, JSON.stringify(st.players.map((p) => p.name)));
+    ok('main room: two people get two computers (four on the board)', st.players.filter((p) => p.bot).length === 2 && st.players.length === 4, JSON.stringify(st.players.map((p) => p.name)));
     ok('main room: settings are start at medium / medium / 15 s', JSON.stringify(st.settings) === JSON.stringify({ size: 'medium', speed: 'medium', round: 15 }), JSON.stringify(st.settings));
     // watching: B joined mid-round or mid-match; wait until both are playing a round together
-    await B.page.waitForFunction(() => { const s = window.__cc.online(); return s.view === 'play' && s.rs && s.rs.active.length === 3; }, null, { timeout: 40000 });
+    await B.page.waitForFunction(() => { const s = window.__cc.online(); return s.view === 'play' && s.rs && s.rs.active.length === 4; }, null, { timeout: 40000 });
     await B.shot('main-6-second-human-playing');
     // reconnect inside 20 s: same seat, game goes on
     const seatBefore = (await B.online()).you; await B.cc('c.dropSocket()');
     await B.page.waitForFunction(() => document.querySelector('#conn') && !document.querySelector('#conn').hidden, null, { timeout: 5000 }).catch(() => {});
     await B.page.waitForFunction((n) => { const s = window.__cc.online(); return s.phase && s.you === n && document.querySelector('#conn').hidden; }, seatBefore, { timeout: 15000 });
     ok('reconnect: same seat after the connection dropped', (await B.online()).you === seatBefore, 'seat ' + seatBefore);
-    const stA = await A.online(); ok('reconnect: the other player never lost the room', stA.players.length === 3 && stA.players.every((p) => p.name));
+    const stA = await A.online(); ok('reconnect: the other player never lost the room', stA.players.length === 4 && stA.players.every((p) => p.name));
     // remembered name: reload goes straight into the room
     await A.page.reload(); await A.page.waitForFunction(() => window.__cc && window.__cc.ready); await sleep(500); await A.pressOnline();
     await A.page.waitForFunction(() => window.__cc.online().account && window.__cc.online().code === 'main-1', null, { timeout: 10000 });

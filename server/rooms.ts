@@ -3,7 +3,7 @@
 // with its tick so clients replay the same engine.
 import type { Server, Socket } from 'socket.io';
 import { randomBytes } from 'node:crypto';
-import { createBot, botStep, Bot, nextSkill, START_SKILL } from '../shared/engine/bot';
+import { createBot, HABITS, type Habit, botStep, Bot, nextSkill, START_SKILL } from '../shared/engine/bot';
 import { ARENAS, DT, MAX_ROUNDS, TICK_RATE, WINS_NEEDED } from '../shared/engine/config';
 import { createGame, Game, PlayerInput, step } from '../shared/engine/game';
 
@@ -37,7 +37,7 @@ export interface Seat {
 const TICK_MS = 1000 / TICK_RATE;
 const TAP_BURST = 10, TAP_REFILL = 15; // a fast human (about 8 taps/s) is never limited
 const ARENA = ARENAS.tall;
-const MAIN_BOT_MAX_HUMANS = 2; // main room: the computer is the third player for two people (John 12/31), like the original's roaming bots
+const FILL_TO = 4; // two players is only reflexes; with four you have to choose whom to cover (John 12/31)
 const rid = (n: number) => randomBytes(n).toString('hex');
 
 export class Room {
@@ -61,6 +61,7 @@ export class Room {
   chatBucket = new Map<number, { t: number; n: number }>();
   closed = false;
   lastHumans = 0;
+  filling = false;
   winnerSeat = -1; // main room, after a match: the human who won it picks the next game's settings
   resetAfter = false; // a bot left mid-round: start a fresh match after this round
   rng = mulberry32((Date.now() & 0xffffff) | 1);
@@ -95,7 +96,7 @@ export class Room {
     }
     // a main room keeps one seat for humans: a lone bot gives its place away
     let i = this.free();
-    if (i < 0 && this.kind === 'main') { const b = this.bots()[0]; if (b) { this.removeSeat(b.seat, true); i = this.free(); } }
+    if (i < 0 && this.kind === 'main') { const b = this.bots().find((x) => x.botLeaving) ?? this.bots()[0]; if (b) { this.removeSeat(b.seat, true); i = this.free(); } }
     if (i < 0 && this.kind === 'main') { const b = this.staleBreak(); if (b) { this.kickBreak(b); i = this.free(); } }
     if (i < 0) return { ok: false, error: 'room is full' };
     const token = rid(12);
@@ -171,21 +172,30 @@ export class Room {
     for (const s of act) if (!s.bot && s.username && !s.left && counts[s.seat] > 0) this.rooms.skills.set(s.username, nextSkill(this.rooms.skillOf(s.username), counts[s.seat], b));
   }
 
-  // ---------- bots (main room: one bot with one or two humans, none from three up; private: host adds) ----------
+  // ---------- bots (main room: computers fill up to four players; private: host adds) ----------
+  /** main room: computers fill the board up to FILL_TO players, one steps out for each person who comes in */
+  private botsWanted() { const h = this.activeHumans().length; if (!this.humans().length) return 0; return h < 1 ? this.bots().filter((b) => !b.botLeaving).length : Math.max(0, FILL_TO - h); }
   private syncBots() {
     if (this.kind !== 'main') return;
-    const all = this.humans().length, humans = this.activeHumans().length, bots = this.bots(); // people on a break do not count for the computer rule
-    const crowd = humans > MAIN_BOT_MAX_HUMANS && bots.length > 0;
-    if (crowd) for (const b of bots) this.removeSeat(b.seat);
-    // new faces, new match: somebody joined a lone human who was playing the computer, or the computer just stepped out
-    if (crowd || (humans === 2 && this.lastHumans === 1)) { if (this.phase === 'play' || this.phase === 'count') this.resetAfter = true; else this.resetMatch(); }
+    const all = this.humans().length, humans = this.activeHumans().length; // people on a break do not count for the computer rule
+    const bots = this.bots().filter((b) => !b.botLeaving);
+    for (const b of bots.slice(this.botsWanted())) this.removeSeat(b.seat, all === 0);
+    // somebody joined a lone person who was playing the computers: new match, 0-0
+    if (humans === 2 && this.lastHumans === 1) { if (this.phase === 'play' || this.phase === 'count') this.resetAfter = true; else this.resetMatch(); }
     this.lastHumans = humans;
-    if (all === 0) { this.settings = { ...DEFAULT_ROOM_SETTINGS }; for (const b of this.bots()) this.removeSeat(b.seat, true); this.cancelBotTimer(); return; }
-    const wanted = () => { const h = this.activeHumans().length; return h >= 1 && h <= MAIN_BOT_MAX_HUMANS && this.bots().length === 0; };
-    if (wanted() && !this.botTimer) {
+    if (all === 0) { this.settings = { ...DEFAULT_ROOM_SETTINGS }; }
+    if (humans === 0) { this.cancelBotTimer(); return; }
+    const missing = () => this.botsWanted() - this.bots().filter((b) => !b.botLeaving).length;
+    if (missing() > 0 && !this.botTimer && !this.filling) {
       const d = this.T.botJoinMin + Math.floor(this.rng() * (this.T.botJoinMax - this.T.botJoinMin));
-      this.botTimer = setTimeout(() => { this.botTimer = null; if (!this.closed && wanted()) this.addBot(); }, d);
+      this.botTimer = setTimeout(() => { this.botTimer = null; if (this.closed) return; this.filling = true; try { while (missing() > 0 && this.addBot()) { /* they come in together */ } } finally { this.filling = false; } }, d);
     }
+  }
+  /** each computer keeps its own habit, and no two share one while there are enough to go round */
+  private freeHabit(seat: number): Habit {
+    const used = this.bots().filter((b) => b.seat !== seat && b.bot).map((b) => b.bot!.habit);
+    const free = HABITS.filter((h) => !used.includes(h)), from = free.length ? free : HABITS;
+    return from[Math.floor(this.rng() * from.length)]!;
   }
   private cancelBotTimer() { if (this.botTimer) { clearTimeout(this.botTimer); this.botTimer = null; } }
   addBot(): boolean {
@@ -193,7 +203,7 @@ export class Room {
     const name = BOT_NAMES.find((n) => !BOTS_IN_USE.has(n)); if (!name) return false;
     BOTS_IN_USE.add(name);
     this.seats[i] = { seat: i, name, bot: null, botLeaving: false, conn: null, token: rid(6), username: null, grace: null, left: false, inRound: false, onBreak: false, breakAt: 0, breakTimer: null, queue: [], held: false, tokens: 0, refilled: 0 };
-    this.seats[i]!.bot = createBot(i, this.botSkill(), this.rng, ARENA.w, ARENA.h);
+    this.seats[i]!.bot = createBot(i, this.botSkill(), this.rng, ARENA.w, ARENA.h, this.freeHabit(i));
     this.afterMembership(true);
     return true;
   }
@@ -288,7 +298,7 @@ export class Room {
     if (this.present().filter((s) => s.inRound).length < 2) { this.abort(); this.broadcastState(); return; }
     const n = Math.max(...this.active) + 1;
     this.game = createGame({ players: n, mode: 'classic', size: this.settings.size, speed: this.settings.speed, roundTicks: this.roundTicks, orient: 'tall' });
-    for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, this.botSkill(), this.rng, this.game.w, this.game.h);
+    for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, this.botSkill(), this.rng, this.game.w, this.game.h, s.bot.habit);
     this.phase = 'play';
     this.goAt = Math.max(this.goAt, Date.now() - 5); // clients computed ticks from the announced goAt
     this.broadcastState();

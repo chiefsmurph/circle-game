@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { botStep, createBot, MAX_SKILL, nextSkill, profileFor, PROFILES, START_SKILL } from '../shared/engine/bot';
+import { botStep, createBot, HABITS, MAX_SKILL, nextSkill, profileFor, PROFILES, START_SKILL } from '../shared/engine/bot';
 import { createGame, step } from '../shared/engine/game';
 import { DT } from '../shared/engine/config';
 import { mulberry32 } from '../shared/engine/rng';
@@ -23,3 +23,21 @@ it('the computer settles near the person: weak, average and strong players all g
   }
   console.log(out.join('\n'));
 }, 60000);
+it('four on the board: each habit wins its share, and the person still gets close games', () => {
+  const out: string[] = [], byHabit = [0, 0, 0];
+  for (const human of [0.3, 0.7, 1.1]) {
+    let s = START_SKILL; const wins = [0, 0, 0, 0]; let n = 0;
+    for (let i = 0; i < 60; i++) {
+      const r = mulberry32(5000 + i * 11 + human * 100), g = createGame({ players: 4, orient: 'tall', roundTicks: 900 });
+      const bs = [createBot(0, human, r, g.w, g.h), ...HABITS.map((h, k) => createBot(k + 1, s, r, g.w, g.h, h))];
+      while (!g.over) step(g, bs.map((b) => botStep(b, g, DT)));
+      const c = [...g.counts].slice(0, 4), best = Math.max(...c); if (i >= 10) { n++; wins[c.indexOf(best)]!++; }
+      s = nextSkill(s, c[0]!, Math.max(...c.slice(1)));
+    }
+    out.push(`person ${human}: computers at ${s.toFixed(2)}; wins: person ${Math.round(wins[0]! / n * 100)}%, ${HABITS.map((h, k) => `${h} ${Math.round(wins[k + 1]! / n * 100)}%`).join(', ')}`);
+    wins.slice(1).forEach((w, k) => { byHabit[k]! += w; });
+    expect(wins[0]! / n).toBeGreaterThan(0.3); expect(wins[0]! / n).toBeLessThan(0.8);
+  }
+  for (const w of byHabit) expect(w).toBeGreaterThan(5); // nobody is a pushover
+  console.log(out.join('\n'));
+}, 120000);

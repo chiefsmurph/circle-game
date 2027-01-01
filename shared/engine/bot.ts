@@ -28,23 +28,31 @@ export function nextSkill(skill: number, human: number, bot: number): number {
   const margin = (human - bot) / (human + bot); return Math.min(MAX_SKILL, Math.max(0, skill + Math.min(0.25, Math.max(-0.25, (margin - 0.02) * 0.9))));
 }
 
+/** Habits, so there is a board to read (John + his dad, 12/31): hunter goes after whoever is winning, settler takes open space, closer saves it for the end. */
+export type Habit = 'even' | 'hunter' | 'settler' | 'closer';
+export const HABITS: Habit[] = ['hunter', 'settler', 'closer'];
+const TASTE: Record<Habit, { lead: number; rival: number; empty: number }> = { even: { lead: 1.1, rival: 1, empty: 1 }, hunter: { lead: 2, rival: 0.9, empty: 0.7 }, settler: { lead: 0.9, rival: 0.8, empty: 1.35 }, closer: { lead: 1.4, rival: 1.1, empty: 0.9 } };
+/** how long to wait between taps compared with normal: a closer holds back, then goes hard at the end. Balanced so all three win rounds (test/skill.test.ts) */
+export const TUNE = { hunter: 0.8, settler: 0.75, early: 1.4, late: 0.7 };
+export const pace = (h: Habit, done: number) => (h === 'hunter' ? TUNE.hunter : h === 'settler' ? TUNE.settler : h === 'closer' ? (done < 0.62 ? TUNE.early : TUNE.late) : 1);
+
 export interface Bot {
-  id: number; diff: Difficulty; profile: Profile; rng: Rng;
+  id: number; diff: Difficulty; profile: Profile; habit: Habit; rng: Rng;
   w: number; h: number; // board size this bot plays on
   x: number; y: number;
   state: 'wait' | 'move' | 'hold';
   timer: number; tx: number; ty: number; holdFor: number; held: number; dodging: boolean;
 }
 
-export function createBot(id: number, level: Difficulty | number, rng: Rng, w = ARENA_W, h = ARENA_H): Bot {
+export function createBot(id: number, level: Difficulty | number, rng: Rng, w = ARENA_W, h = ARENA_H, habit: Habit = 'even'): Bot {
   const diff: Difficulty = typeof level === 'number' ? (level < 0.25 ? 'easy' : level < 0.75 ? 'medium' : 'hard') : level;
-  return { id, diff, profile: typeof level === 'number' ? profileFor(level) : PROFILES[level], rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false };
+  return { id, diff, habit, profile: typeof level === 'number' ? profileFor(level) : PROFILES[level], rng, w, h, x: w * (0.2 + 0.6 * rng()), y: h * (0.2 + 0.6 * rng()), state: 'wait', timer: 0.4 + rng() * 0.6, tx: 0, ty: 0, holdFor: 0, held: 0, dodging: false };
 }
 
 const holdTimeFor = (g: Game, r: number) => Math.max(0, (r - g.startR) / g.growRate);
 
 /** Expected value of a circle: cells it would take (rivals count more, the leader's most). */
-function gain(g: Game, me: number, x: number, y: number, r: number, leader: number, wLead = 1.3, wRival = 1.12): number {
+function gain(g: Game, me: number, x: number, y: number, r: number, leader: number, wLead = 1.3, wRival = 1.12, wEmpty = 1): number {
   const x0 = Math.max(0, Math.floor((x - r) / CELL)), x1 = Math.min(g.gw - 1, Math.floor((x + r) / CELL));
   const y0 = Math.max(0, Math.floor((y - r) / CELL)), y1 = Math.min(g.gh - 1, Math.floor((y + r) / CELL));
   const r2 = r * r; let s = 0;
@@ -55,7 +63,7 @@ function gain(g: Game, me: number, x: number, y: number, r: number, leader: numb
       if (dx * dx + dy * dy > r2) continue;
       const o = g.grid[cy * g.gw + cx];
       if (o === me) continue;
-      s += o === EMPTY ? 1 : o === leader ? wLead : wRival;
+      s += o === EMPTY ? wEmpty : o === leader ? wLead : wRival;
     }
   }
   return s;
@@ -72,7 +80,7 @@ function pickSpot(b: Bot, g: Game): void {
   let bx = b.w / 2, by = b.h / 2, bs = -1;
   for (let k = 0; k < n; k++) {
     const x = rng() * b.w, y = rng() * b.h;
-    let s = gain(g, b.id, x, y, g.maxR, leader, 1.1, 1); // open space is worth as much as a rival's, so bots spread out
+    let s = gain(g, b.id, x, y, g.maxR, leader, TASTE[b.habit].lead, TASTE[b.habit].rival, TASTE[b.habit].empty); // open space is worth as much as a rival's, so bots spread out
     for (const i of g.swelling) { const c = g.placed[i]; if (c.owner === b.id && Math.hypot(c.x - x, c.y - y) < g.maxR * 1.3) s *= 0.3; } // don't tap where my own balloon is still filling
     if (s > bs) { bs = s; bx = x; by = y; }
   }
@@ -111,7 +119,7 @@ export function botStep(b: Bot, g: Game, dt: number): PlayerInput {
   let hold = false;
   if (g.mode === 'classic') {
     // human tap rate: think, then tap (one tick down, then up). No cursor travel is shown.
-    if (b.state === 'hold') { b.state = 'wait'; b.timer = P.tap[0] + (P.tap[1] - P.tap[0]) * b.rng(); }
+    if (b.state === 'hold') { b.state = 'wait'; b.timer = (P.tap[0] + (P.tap[1] - P.tap[0]) * b.rng()) * pace(b.habit, g.tick / g.roundTicks); }
     else { b.timer -= dt; if (b.timer <= 0) { pickSpot(b, g); b.state = 'hold'; hold = true; } }
     return { x: b.x, y: b.y, hold };
   }

@@ -114,20 +114,19 @@ describe('rooms', () => {
     expect(c7.state!.settings).toEqual({ size: 'medium', speed: 'medium', round: 15 });
   });
 
-  it('main room: a bot joins when a human is alone, stays as the third player for two, leaves when a third human arrives, with the original names', async () => {
-    const a = await mk(); await a.joinMain();
-    await until(() => a.state?.players.some((p) => p.bot), 3000, 'bot joins');
-    expect(a.state!.players.find((p) => p.bot)!.name).toBe('COMPUTER');
-    const b = await mk(); await b.joinMain();
-    await sleep(500);
-    expect(a.state!.players.length).toBe(3); expect(a.state!.players.filter((p) => p.bot).length).toBe(1);
+  it('main room: computers fill the board to four, one steps out per person, none from four people up, all gone when it empties', async () => {
+    const a = await mk(); await a.joinMain(); const bots = () => a.state!.players.filter((p) => p.bot);
+    const mix = (people: number, comps: number) => until(() => a.state?.players.length === people + comps && bots().length === comps, 5000, `${people} people + ${comps} computers`);
+    await mix(1, 3); expect(bots().map((p) => p.name)).toContain('COMPUTER'); expect(new Set(bots().map((p) => p.name)).size).toBe(3);
+    const room = gs.rooms.byCode.get('main-1')!; expect(new Set(room.bots().map((s) => s.bot!.habit)).size).toBe(3);
+    const b = await mk(); await b.joinMain(); await mix(2, 2);
     expect(a.state!.players.every((p) => p.wins === 0)).toBe(true);
     const on = async () => (await (await fetch(`http://127.0.0.1:${gs.port}/circleclash/online`)).json()).playing;
-    expect(await on()).toBe(2); // people only, not the computer
-    const c = await mk(); await c.joinMain();
-    await until(() => a.state?.players.length === 3 && !a.state.players.some((p) => p.bot), 4000, 'bot leaves');
-    c.s.emit('leaveRoom');
-    await until(() => a.state?.players.length === 3 && a.state.players.some((p) => p.bot), 5000, 'bot is back for two');
+    expect(await on()).toBe(2); // people only, not the computers
+    const c = await mk(); await c.joinMain(); await mix(3, 1);
+    const d = await mk(); await d.joinMain(); await mix(4, 0);
+    d.s.emit('leaveRoom'); await mix(3, 1); c.s.emit('leaveRoom'); await mix(2, 2);
+    a.s.emit('leaveRoom'); b.s.emit('leaveRoom'); await until(() => room.present().length === 0, 3000, 'empty room has no computers');
   });
 
   it('private rooms have no bots unless the host adds one', async () => {

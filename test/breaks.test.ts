@@ -62,7 +62,7 @@ describe('take a break', () => {
   it('rounds never start with no active connected human; computers alone never play', async () => {
     gs = await startServer({ lobbyMs: 500 });
     const [a] = await main(1);
-    await until(() => a.state?.players.length === 2, 3000, 'computer');
+    await until(() => a.state?.players.length === 4, 3000, 'computers');
     a.s.emit('break', true); await until(() => info(a, a).onBreak === true, 2000);
     await sleep(1300);
     expect(a.state!.phase).toBe('lobby'); expect(a.start).toBeNull();
@@ -71,12 +71,12 @@ describe('take a break', () => {
 
   it('people on break do not count for the computer rule, but do for room emptiness', async () => {
     gs = await startServer({ lobbyMs: 60000 });
-    const [a, b, c] = await main(3);
-    await until(() => a.state?.players.length === 3, 2000); expect(a.state!.players.some((p) => p.bot)).toBe(false);
+    const [a, b, c] = await main(3); const bots = () => a.state!.players.filter((p) => p.bot).length;
+    await until(() => a.state?.players.length === 4 && bots() === 1, 4000, 'one computer with three people');
     c.s.emit('break', true);
-    await until(() => a.state!.players.some((p) => p.bot), 4000, 'computer joins two active humans');
+    await until(() => bots() === 2, 4000, 'a second computer with two active humans');
     c.s.emit('break', false);
-    await until(() => !a.state!.players.some((p) => p.bot), 3000, 'computer leaves again');
+    await until(() => bots() === 1, 3000, 'computer leaves again');
     // everyone on a break: the room is not empty (settings are kept), it only resets when they leave
     gs.rooms.byCode.get('main-1')!.settings.size = 'large';
     a.s.emit('break', true); b.s.emit('break', true); c.s.emit('break', true);
