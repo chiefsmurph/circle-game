@@ -59,7 +59,7 @@ export class Online {
   sideL!: HTMLElement; sideR!: HTMLElement; sideChat!: HTMLElement; sideLink!: HTMLElement; sideInfo!: HTMLElement;
   sureTimer = 0;
   breakBtn!: HTMLButtonElement; dock!: HTMLElement; dockLog!: HTMLElement; dockInput!: HTMLInputElement; dockBreak!: HTMLButtonElement; sideBreak!: HTMLButtonElement;
-  hsTab: HsTab = 'day'; hsTabs: HTMLButtonElement[] = []; hsNote!: HTMLElement; hsEmpty!: HTMLElement; hsTable!: HTMLElement; winners: Partial<Record<WinWindow, WinRow[]>> = {};
+  hsTab: HsTab = 'day'; hsTabs: HTMLButtonElement[] = []; hsNote!: HTMLElement; hsEmpty!: HTMLElement; hsTable!: HTMLElement; winners: Partial<Record<WinWindow, WinRow[]>> = {}; hail = false;
   fromTitle = false; wide = false; meAt = 0; mdraw = { namesBottom: 0, nextIn: 0 }; mlay = { docked: false, nextInY: 0 };
 
   constructor(private env: OnlineEnv) { this.build(); }
@@ -293,11 +293,13 @@ export class Online {
     s.on('updateUsrObj', (u: { username: string; handshake: string; score: number; streak?: Streak }) => {
       if (this.acct && u.username === this.acct.username) { this.acct = { username: u.username, handshake: u.handshake, score: u.score }; saveAccount(this.acct); if (u.streak) this.streak = u.streak; this.meLine.textContent = this.meText(); this.hello.textContent = `Hi ${u.username}  (score ${u.score})`; }
     });
-    s.on('highScores', (d: { scoreArr: ScoreRow[] }) => { this.scores = Array.isArray(d.scoreArr) ? d.scoreArr : []; if (this.S['scr-hs'] && !this.S['scr-hs'].hidden) this.renderScores(); const t = this.scores[0]; if (this.active && t && !this.banner) this.say(`All hail ${t.username}!`); });
+    s.on('highScores', (d: { scoreArr: ScoreRow[] }) => { this.scores = Array.isArray(d.scoreArr) ? d.scoreArr : []; if (this.S['scr-hs'] && !this.S['scr-hs'].hidden) this.renderScores(); if (this.active) { this.hail = true; net.emit('recentWinners', { window: 'day' }); } });
     s.on('sentTopPlayers', (d: { topPlayers: TopRow[] }) => { this.top = Array.isArray(d.topPlayers) ? d.topPlayers : []; this.renderScores(); });
     s.on('recentWinners', (d: { window: string; rows: WinRow[] }) => {
       if (!d || !(WIN_WINDOWS as readonly string[]).includes(d.window)) return;
       this.winners[d.window as WinWindow] = Array.isArray(d.rows) ? d.rows.filter((r) => r && typeof r.username === 'string').slice(0, 10).map((r) => ({ username: r.username, wins: Number(r.wins) || 0 })) : [];
+      // hail the last-24-hours leader, the same name that tops the first high score tab (not the best streak ever)
+      if (d.window === 'day' && this.hail) { this.hail = false; const t = this.winners.day?.[0]; if (this.active && t && !this.banner) this.say(`All hail ${t.username}!`); }
       if (this.S['scr-hs'] && !this.S['scr-hs'].hidden) this.renderScores();
     });
     s.on('banner', (d: { text: string }) => this.say(String(d.text)));
