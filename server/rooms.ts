@@ -450,7 +450,7 @@ export class Room {
         const row = await this.ctx.store.getUser(u); if (!row) continue;
         const mult = s.seat === winnerSeat ? 1 + (res.winByPerc * humans.length / 2) / 100 : 1 - ((res.winByPerc / 3) / 100);
         const score = Math.ceil(row.score * mult);
-        const rotate = !!s.conn && res.matchOver; // the handshake changes once per finished match (fewer chances to miss the new one)
+        const rotate = false; // the handshake stays the same (1/1/2027): the same name is saved on circlebattle.com and sixthirtygames.com, and a new one would lock the other copy out
         const hs = await this.ctx.store.setScore(u, score, rotate);
         await this.rooms.streakUpdate(u, s.seat === winnerSeat, res.winBy);
         if (s.conn) { s.conn.score = score; s.conn.socket.emit('updateUsrObj', { username: u, handshake: hs ?? row.handshake, score, streak: this.rooms.streakOf(u) }); }

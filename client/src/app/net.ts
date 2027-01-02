@@ -29,9 +29,11 @@ export function forgetHandshake() {
 export function rememberedName(): string {
   try { return localStorage.getItem('cc.name') ?? readCookie('pastusername') ?? ''; } catch { return ''; }
 }
-/** The game moved to circlebattle.com (1/1/2027). Names are saved per site, so the old address passes the saved one along after the # (never sent to a server). */
-export const HOME = 'https://circlebattle.com/', OLD_HOST = 'chiefsmurph.com';
-export const moveUrl = (search: string, a: Account | null) => HOME + search + (a ? '#me=' + encodeURIComponent(JSON.stringify({ username: a.username, handshake: a.handshake })) : '');
+/** Circle Battle lives on circlebattle.com, Tap Four and the front page on sixthirtygames.com (1/1/2027). A browser saves the name per site, so
+ *  links between them pass it along after the # (never sent to a server), and only ever to these two sites. */
+export const HOME = 'https://circlebattle.com/', HUB = 'https://sixthirtygames.com/', OLD_HOST = 'chiefsmurph.com';
+export const carry = (url: string, a: Account | null) => url + (a ? '#me=' + encodeURIComponent(JSON.stringify({ username: a.username, handshake: a.handshake })) : '');
+export const moveUrl = (search: string, a: Account | null) => carry(HOME + search, a);
 export function parseMove(hash: string): Account | null {
   if (!hash.startsWith('#me=') || hash.length > 600) return null;
   try {
@@ -39,13 +41,14 @@ export function parseMove(hash: string): Account | null {
     return typeof a?.username === 'string' && /^[A-Za-z0-9]{3,10}$/.test(a.username) && typeof a.handshake === 'string' && a.handshake.length > 0 && a.handshake.length <= 200 ? { username: a.username, handshake: a.handshake } : null;
   } catch { return null; }
 }
-/** old address: send the visitor to the new one. New address: take the name that came along, unless this browser already has one. */
+/** a name that came along is kept unless this browser already plays under another one */
+export const keepName = (have: Account | null, came: Account | null) => !!came && (!have || have.username === came.username);
 export function settleAddress(): boolean {
   try {
     if (location.hostname === OLD_HOST && window.top === window) { location.replace(moveUrl(location.search, loadAccount())); return true; }
-    if (location.hash.startsWith('#me=')) { const a = parseMove(location.hash); history.replaceState(null, '', location.pathname + location.search); if (a && !loadAccount()) saveAccount(a); }
-    const q = new URLSearchParams(location.search); // old Tap Four links come through here too, so the name is saved first
-    if (q.get('to') === 'tapfour') { const g = q.get('g'); location.replace('/tapfour/' + (g ? '?g=' + encodeURIComponent(g) : '')); return true; }
+    if (location.hash.startsWith('#me=')) { const a = parseMove(location.hash); history.replaceState(null, '', location.pathname + location.search); if (a && keepName(loadAccount(), a)) saveAccount(a); }
+    const q = new URLSearchParams(location.search), to = q.get('to');
+    if (to === 'tapfour') { const g = q.get('g'); location.replace(carry(HUB + 'tapfour/' + (g ? '?g=' + encodeURIComponent(g) : ''), loadAccount())); return true; } // old links, and Tap Four asking for the name saved here
   } catch { /* stay where we are */ }
   return false;
 }

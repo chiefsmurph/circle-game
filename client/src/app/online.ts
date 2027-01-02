@@ -12,7 +12,7 @@ import { refill, STACK } from '../../../shared/engine/stack';
 import { Audio_ } from './audio';
 import { Fx } from './fx';
 import { geo, Input } from './input';
-import { forgetHandshake, loadAccount, loadToken, net, rememberedName, saveAccount, saveToken, Account } from './net';
+import { forgetHandshake, HUB, loadAccount, loadToken, net, rememberedName, saveAccount, saveToken, Account } from './net';
 import { COLORS, drawSymbol, NAMES } from './palette';
 import { beatLink, parseBeat } from './beat';
 import { leaderToCover, tipsFinished, tipsOn } from './tips';
@@ -82,6 +82,8 @@ export class Online {
     go.onclick = () => void this.submitName();
     this.nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') void this.submitName(); });
     back.onclick = () => this.exit();
+    const have = btn('I already have a name on Tap Four', 'ghost'); have.id = 'name-from'; nc.insertBefore(have, back); // Tap Four sends the browser right back with the name saved there
+    have.onclick = () => { const g = this.wantCode; location.href = HUB + 'tapfour/?to=circle' + (g ? '&g=' + encodeURIComponent(g) : ''); };
 
     // --- choose ---
     const c = this.screen('scr-choose'), cc = el('div', 'card'); c.appendChild(cc);
