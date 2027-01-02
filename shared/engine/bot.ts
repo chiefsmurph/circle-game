@@ -135,7 +135,7 @@ export function botStep(b: Bot, g: Game, dt: number): PlayerInput {
   if (g.mode === 'classic') {
     if (b.use !== undefined) {
       if (b.spread > 0) { if (b.rng() < dt / 1.5) b.goal = b.mid + (2 * b.rng() - 1) * b.spread; b.near += (b.goal - b.near) * Math.min(1, dt * 2.5); }
-      b.stack = Math.min(STACK, b.stack + refillRate(g.counts[b.id]! / g.cells, g.maxR) * Math.min(1, Math.max(MIN_USE, b.use) * b.near) * dt); // never more than a person can have
+      b.stack = Math.min(STACK, b.stack + refillRate(g.counts[b.id]! / g.cells, g.maxR, g.pace) * Math.min(1, Math.max(MIN_USE, b.use) * b.near) * dt); // never more than a person can have
       b.gap -= dt; b.state = 'wait';
       // the end: late enough that nobody covers it, early enough that the circles still grow
       const left = (g.roundTicks - g.tick) * dt, end = left < g.fillTicks * dt + 0.9, H = SPEND[b.habit], keep = end ? 0 : H.keep * b.smart, at = end ? 1 : Math.max(keep + 1, H.burstAt * b.smart);

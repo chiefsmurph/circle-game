@@ -1,3 +1,4 @@
+import type { Pace } from './stack';
 import { ARENAS, balloonEase, balloonTicks, CELL, DT, EMPTY, Mode, Orient, ROUND_TICKS, FILL_SECONDS, Size, sizeRadius, Speed } from './config';
 
 export interface PlayerInput { x: number; y: number; hold: boolean }
@@ -9,13 +10,14 @@ export type GameEvent =
   | { type: 'pop'; a: number; b: number; x: number; y: number; ra: number; rb: number }
   | { type: 'end' };
 
-export interface GameOptions { players: number; twist?: boolean; roundTicks?: number; mode?: Mode; size?: Size; speed?: Speed; orient?: Orient }
+export interface GameOptions { players: number; twist?: boolean; roundTicks?: number; mode?: Mode; size?: Size; speed?: Speed; orient?: Orient; pace?: Pace }
 
 export interface Game {
   orient: Orient;
   w: number; h: number; gw: number; gh: number; cells: number; // this board's size in units, grid cells and total cells
   n: number;
   mode: Mode;
+  pace: Pace; // how fast everybody's circles come back this round
   maxR: number;
   startR: number;
   growRate: number;
@@ -41,7 +43,7 @@ export function createGame(o: GameOptions): Game {
   const speed = o.speed ?? 'medium', orient = o.orient ?? 'wide', { w, h } = ARENAS[orient], gw = w / CELL, gh = h / CELL;
   return {
     orient, w, h, gw, gh, cells: gw * gh,
-    n: o.players, mode, maxR, startR: maxR / 6, growRate: (maxR - maxR / 6) / (0.99 * FILL_SECONDS[speed] / FILL_SECONDS.medium), fillTicks: balloonTicks(speed), lastTap: Array(o.players).fill(null),
+    n: o.players, mode, pace: o.pace ?? 'normal', maxR, startR: maxR / 6, growRate: (maxR - maxR / 6) / (0.99 * FILL_SECONDS[speed] / FILL_SECONDS.medium), fillTicks: balloonTicks(speed), lastTap: Array(o.players).fill(null),
     twist: mode === 'grow' && !!o.twist, roundTicks: o.roundTicks ?? ROUND_TICKS, tick: 0, over: false,
     grid: new Uint8Array(gw * gh).fill(EMPTY), counts: new Int32Array(o.players),
     growing: Array(o.players).fill(null), prevHold: Array(o.players).fill(false),

@@ -8,7 +8,7 @@ import { trackJoin } from './stats';
 import { Game } from '../../../shared/engine/game';
 import { Sim } from './sim';
 import { MatchEnd, RoomState, RoundEnd, RoundStart, TapEvent, ROUND_CHOICES, BANNERS, NAME_MAX, NAME_MIN, BAD_WORDS, BOT_NAMES, WIN_WINDOWS, WinRow, WinWindow } from '../../../shared/protocol';
-import { refill, STACK } from '../../../shared/engine/stack';
+import { type Pace, refill, STACK } from '../../../shared/engine/stack';
 import { Audio_ } from './audio';
 import { Fx } from './fx';
 import { geo, Input } from './input';
@@ -23,6 +23,7 @@ export interface OnlineEnv {
   R: Renderer; fx: Fx; audio: Audio_; input: Input; canvas: HTMLCanvasElement;
   touchDev(): boolean; goTall(on: boolean): void; backdrop(): Game; exit(): void; muted(): boolean;
 }
+const PACE_WORDS: Partial<Record<Pace, { name: string; what: string; back: string }>> = { rapid: { name: 'RAPID FIRE!', what: 'your circles come back super fast', back: 'rgba(214,72,0,0.94)' }, slow: { name: 'SLOW BURN', what: 'few circles, so make each one count', back: 'rgba(24,74,140,0.94)' } };
 type View = 'menu' | 'wait' | 'count' | 'play' | 'timeup' | 'reveal' | 'matchEnd';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
@@ -357,7 +358,7 @@ export class Online {
       this.sim.advance(Math.max(0, target), (evs) => { for (const e of evs) if (e.type === 'place' && !this.env.muted()) this.env.audio.place(0.3 + 0.7 * Math.random()); });
       const q = inp.mouse.queue!, canTap = this.canTap();
       if (canTap) inp.repeat(dt);
-      this.stack = refill(this.stack, (this.sim.game.counts[this.room!.you] ?? 0) / this.sim.game.cells, this.sim.game.maxR, dt); this.emptyT = Math.max(0, this.emptyT - dt);
+      this.stack = refill(this.stack, (this.sim.game.counts[this.room!.you] ?? 0) / this.sim.game.cells, this.sim.game.maxR, this.sim.game.pace, dt); this.emptyT = Math.max(0, this.emptyT - dt);
       while (q.length) {
         const t = q.shift()!;
         if (!canTap) continue;
@@ -446,6 +447,7 @@ export class Online {
     if (r.kind === 'private') {
       this.setBox.appendChild(el('h3', '', 'CIRCLE SIZE')); this.setBox.appendChild(this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], sz, host, (v) => net.emit('settings', { size: v })));
       this.setBox.appendChild(el('h3', '', 'SPEED')); this.setBox.appendChild(this.chips([['slow', 'SLOW'], ['medium', 'MEDIUM'], ['fast', 'FAST']], r.settings.speed, host, (v) => net.emit('settings', { speed: v })));
+      this.setBox.appendChild(el('h3', '', 'PACE')); this.setBox.appendChild(this.chips([['random', 'RANDOM'], ['normal', 'NORMAL'], ['rapid', 'RAPID'], ['slow', 'SLOW']], r.settings.pace ?? 'random', host, (v) => net.emit('settings', { pace: v })));
       this.setBox.appendChild(el('h3', '', 'ROUND TIME')); this.setBox.appendChild(this.chips(ROUND_CHOICES.map((x) => [String(x), x + 's'] as [string, string]), String(rd), host, (v) => net.emit('settings', { round: Number(v) })));
       this.setBox.appendChild(el('h3', '', 'A GAME IS')); this.setBox.appendChild(this.chips([['1', 'ONE ROUND'], ['5', 'BEST OF 5']], String(r.settings.best), host, (v) => net.emit('settings', { best: Number(v) })));
       if (!host) this.setBox.appendChild(el('p', 'dim', 'The host picks the settings.'));
@@ -480,6 +482,7 @@ export class Online {
     const row = (label: string, chips: HTMLElement) => { const d = el('div', 'nrow'); d.appendChild(el('span', 'nl', label)); d.appendChild(chips); this.nextBox.appendChild(d); };
     row('SIZE', this.chips([['small', 'SMALL'], ['medium', 'MEDIUM'], ['large', 'LARGE']], r.settings.size, mine, (v) => net.emit('settings', { size: v })));
     row('SPEED', this.chips([['slow', 'SLOW'], ['medium', 'MEDIUM'], ['fast', 'FAST']], r.settings.speed, mine, (v) => net.emit('settings', { speed: v })));
+    row('PACE', this.chips([['random', 'RANDOM'], ['normal', 'NORMAL'], ['rapid', 'RAPID'], ['slow', 'SLOW']], r.settings.pace ?? 'random', mine, (v) => net.emit('settings', { pace: v })));
     row('TIME', this.chips(ROUND_CHOICES.map((x) => [String(x), x + 's'] as [string, string]), String(r.settings.round), mine, (v) => net.emit('settings', { round: Number(v) })));
   }
   private layoutSides() {
@@ -575,6 +578,8 @@ export class Online {
     const q = this.rs!; // what this game is like: it changes every time
     if (q.best === 1) R.fitText(`${q.size.toUpperCase()} CIRCLES, ${q.speed.toUpperCase()} SPEED, ${Math.round(q.roundTicks / TICK_RATE)} SECONDS`, geo.CW / 2, geo.CH / 2 - 230, 54, geo.bw - 60, YELLOW, 'center');
     else R.text(`ROUND ${q.round}`, geo.CW / 2, geo.CH / 2 - 230, 54, '#fff', 'center', 0);
+    const P = q.pace && PACE_WORDS[q.pace]; // a special round: say so, big
+    if (P) { R.rrect(geo.ax + 40, geo.CH / 2 - 480, geo.bw - 80, 190, 24); c.fillStyle = P.back; c.fill(); R.fitText(P.name, geo.CW / 2, geo.CH / 2 - 412, 104, geo.bw - 130, '#fff', 'center'); R.fitText(P.what, geo.CW / 2, geo.CH / 2 - 328, 44, geo.bw - 130, '#fff', 'center'); }
     if (!this.rs!.active.includes(this.room?.you ?? -1)) this.rrectBanner('WATCHING - you play next round');
     else if (tipsOn()) {
       R.rrect(geo.ax + 40, geo.CH / 2 + 215, geo.bw - 80, 250, 24); c.fillStyle = 'rgba(0,0,0,0.78)'; c.fill();
@@ -644,7 +649,7 @@ export class Online {
     return {
       active: this.active, settings: this.room?.settings ?? null, view: this.view, phase: this.room?.phase ?? null, code: this.room?.code ?? null, you: this.room?.you ?? -1, players: this.room?.players.map((p) => ({ name: p.name, seat: p.seat, bot: p.bot, wins: p.wins })) ?? [],
       tick: g?.tick ?? 0, counts: g ? Array.from(g.counts) : [], cells: g?.cells ?? 0, rebuilds: this.sim?.rebuilds ?? 0, ghosts: this.ghosts.length, delay: this.delay, rtt: net.rtt, offset: net.offset,
-      re: this.re, me: this.me, tip: this.tipSeat, stack: this.stack, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, brag: !this.brag.hidden || !this.sideBrag.hidden, rs: this.rs ? { id: this.rs.id, round: this.rs.round, size: this.rs.size, speed: this.rs.speed, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null, onBreak: this.onBreak, lay: this.layDebug(), chatFocus: document.activeElement === this.dockInput || document.activeElement === this.chatInput, dockValue: this.dockInput.value,
+      re: this.re, me: this.me, tip: this.tipSeat, stack: this.stack, desync: this.desync, reEvents: this.reEvents, simCountsAtEnd: this.simCountsAtEnd, brag: !this.brag.hidden || !this.sideBrag.hidden, rs: this.rs ? { id: this.rs.id, round: this.rs.round, size: this.rs.size, speed: this.rs.speed, pace: this.rs.pace, active: this.rs.active } : null, streak: this.streak, account: this.acct?.username ?? null, onBreak: this.onBreak, lay: this.layDebug(), chatFocus: document.activeElement === this.dockInput || document.activeElement === this.chatInput, dockValue: this.dockInput.value,
     };
   }
   /** px geometry of everything on the match-end screen, for the overlap checks */

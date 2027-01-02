@@ -14,7 +14,7 @@ export function cloneGame(g: Game): Game {
 export class Sim {
   game: Game; byTick = new Map<number, TapEvent[]>(); dirtyFrom = Infinity; rebuilds = 0; snaps: Game[] = [];
   constructor(public rs: RoundStart) { this.game = this.fresh(); }
-  private fresh() { return createGame({ players: this.rs.n, mode: 'classic', size: this.rs.size, speed: this.rs.speed, roundTicks: this.rs.roundTicks, orient: 'tall' }); }
+  private fresh() { return createGame({ players: this.rs.n, mode: 'classic', size: this.rs.size, speed: this.rs.speed, roundTicks: this.rs.roundTicks, orient: 'tall', pace: this.rs.pace }); }
   get dirty() { return this.dirtyFrom !== Infinity; }
   add(evs: TapEvent[]) {
     for (const e of evs) {

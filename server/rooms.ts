@@ -5,7 +5,7 @@ import { listed } from './names';
 import type { Server, Socket } from 'socket.io';
 import { randomBytes } from 'node:crypto';
 import { createBot, HABITS, type Habit, botStep, Bot, nextSkill, START_SKILL, START_USE, nextUse, gameSpread } from '../shared/engine/bot';
-import { LEND, refill, STACK } from '../shared/engine/stack';
+import { LEND, type Pace, PACES, randomPace, refill, STACK } from '../shared/engine/stack';
 import { ARENAS, DT, MAX_ROUNDS, TICK_RATE, WINS_NEEDED } from '../shared/engine/config';
 import { createGame, Game, PlayerInput, shownPct, step, winnerOf } from '../shared/engine/game';
 import { matchWinner } from '../shared/engine/match';
@@ -247,12 +247,13 @@ export class Room {
   canChangeSettings() { return this.phase === 'matchEnd' || (this.phase === 'lobby' && this.roundsPlayed === 0); }
   setSettings(seat: number, data: unknown): boolean {
     if (seat < 0 || seat !== this.picker() || !data || typeof data !== 'object') return false;
-    const d = data as { size?: unknown; speed?: unknown; round?: unknown; best?: unknown };
+    const d = data as { size?: unknown; speed?: unknown; round?: unknown; best?: unknown; pace?: unknown };
     let changed = false;
     if (d.size === 'small' || d.size === 'medium' || d.size === 'large') { this.settings.size = d.size as SizeName; changed = true; }
     if (d.speed === 'slow' || d.speed === 'medium' || d.speed === 'fast') { this.settings.speed = d.speed; changed = true; }
     if (typeof d.round === 'number' && ROUND_CHOICES.includes(d.round)) { this.settings.round = d.round; changed = true; }
     if ((d.best === 1 || d.best === 5) && this.kind === 'private') { this.settings.best = d.best; changed = true; }
+    const pace = d.pace === 'random' ? 'random' as const : PACES.find((p) => p === d.pace); if (pace) { this.settings.pace = pace; changed = true; }
     if (changed) { this.picked = true; this.broadcastState(); }
     return changed;
   }
@@ -298,16 +299,18 @@ export class Room {
     for (const s of this.seatList()) { s.inRound = this.active.includes(s.seat); s.queue.length = 0; s.held = false; }
     this.roundNo = this.roundsPlayed + 1;
     this.roundTicks = Math.round((this.T.roundSecondsOverride ?? this.settings.round) * TICK_RATE);
+    this.pace = PACES.find((p) => p === process.env.CC_PACE) ?? (this.settings.pace === 'random' ? randomPace(this.rng) : this.settings.pace);
     this.phase = 'count'; this.goAt = Date.now() + this.T.countMs; this.log = []; this.pending = []; this.game = null;
     this.io.to(this.chan).emit('roundStart', this.roundStartMsg());
     this.broadcastState();
     this.timer = setTimeout(() => this.startPlay(), this.T.countMs);
   }
+  private pace: Pace = 'normal';
   roundStartMsg(): RoundStart {
     const n = Math.max(...this.active) + 1;
     return {
       id: `${this.gameId}-${this.roundNo}`, round: this.roundNo, goAt: this.goAt, serverNow: Date.now(), roundTicks: this.roundTicks, size: this.settings.size, speed: this.settings.speed, n, active: this.active,
-      names: this.names(), wins: [...this.wins], best: this.settings.best,
+      names: this.names(), wins: [...this.wins], best: this.settings.best, pace: this.pace,
     };
   }
   names() { return Array.from({ length: MAX_SEATS }, (_, i) => this.seats[i]?.name ?? ''); }
@@ -316,7 +319,7 @@ export class Room {
     this.timer = null;
     if (this.present().filter((s) => s.inRound).length < 2) { this.abort(); this.broadcastState(); return; }
     const n = Math.max(...this.active) + 1;
-    this.game = createGame({ players: n, mode: 'classic', size: this.settings.size, speed: this.settings.speed, roundTicks: this.roundTicks, orient: 'tall' });
+    this.game = createGame({ players: n, mode: 'classic', size: this.settings.size, speed: this.settings.speed, roundTicks: this.roundTicks, orient: 'tall', pace: this.pace });
     for (const s of this.seatList()) if (s.bot && s.inRound) s.bot = createBot(s.seat, this.botSkill(), this.rng, this.game.w, this.game.h, s.bot.habit, this.spread);
     for (const s of this.seatList()) { s.tapTicks = []; s.stack = STACK; s.use = Math.min(1, (this.rooms.rates.get(s.username ?? '') ?? START_USE * USUAL) / USUAL); }
     this.phase = 'play';
@@ -343,9 +346,9 @@ export class Room {
           s.bot.use = use; const b = botStep(s.bot, g, DT);
           if (b.hold && !s.held) { inp = { x: clampI(b.x, 0, g.w), y: clampI(b.y, 0, g.h), hold: true }; this.record(t, p, inp.x, inp.y, 0); }
           s.held = b.hold;
-        } else if (s.held) { s.held = false; s.stack = refill(s.stack, g.counts[p] / g.cells, g.maxR); }
+        } else if (s.held) { s.held = false; s.stack = refill(s.stack, g.counts[p] / g.cells, g.maxR, g.pace); }
         else {
-          s.stack = refill(s.stack, g.counts[p] / g.cells, g.maxR); s.use = nextUse(s.use, s.stack >= STACK);
+          s.stack = refill(s.stack, g.counts[p] / g.cells, g.maxR, g.pace); s.use = nextUse(s.use, s.stack >= STACK);
           const q = s.queue.shift();
           if (q && s.stack >= 1 - LEND) { s.stack -= 1; inp = { x: q.x, y: q.y, hold: true }; s.held = true; s.tapTicks.push(t); this.record(t, p, q.x, q.y, q.n); }
         }
@@ -426,6 +429,7 @@ export class Room {
         winners: cand, wins: [...this.wins], avgPct: quick ? shownPct(this.totals, 100, champ) : this.totals.map((t) => Math.round((t / Math.max(1, this.roundsPlayed)) * 10) / 10),
         names: this.names(), active: [...act], nextIn: quick ? this.T.gameEndMs : this.T.matchEndMs, best: this.settings.best,
       };
+      if (this.kind === 'main') this.settings.pace = 'random'; // a picked pace lasts one game
       this.winnerSeat = cand.length === 1 && !this.seats[cand[0]]?.bot ? cand[0] : -1;
       const ws = cand.length === 1 ? this.seats[cand[0]] : null;
       if (this.kind === 'main' && ws && !ws.bot && ws.username) this.rooms.recordWin(ws.username, act.filter((i) => i !== ws.seat && this.seats[i] && !this.seats[i]!.bot).length); // outright human wins in main rooms only
