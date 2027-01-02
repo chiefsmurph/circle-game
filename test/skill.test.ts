@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { START_USE, gameSpread, nextUse, Bot, Habit, botStep, createBot, HABITS, MAX_SKILL, MIN_SKILL, nextSkill, profileFor, PROFILES, START_SKILL } from '../shared/engine/bot';
 import { MAX_REFILL, refillRate, STACK } from '../shared/engine/stack';
 import { createGame, step } from '../shared/engine/game';
-import { DT } from '../shared/engine/config';
+import { DT, sizeRadius } from '../shared/engine/config';
 import { mulberry32 } from '../shared/engine/rng';
 /** one round: a stand-in person who plays at a fixed level against the computer at `bot`; returns both counts */
 function round(human: number, bot: number, seed: number) {
@@ -68,3 +68,11 @@ it('each game draws its own amount of randomness, and the computers drift inside
   while (!g.over) { b.use = 0.8; step(g, [botStep(b, g, DT), ...[1, 2, 3].map(() => ({ x: 0, y: 0, hold: false }))]); lo = Math.min(lo, b.near); hi = Math.max(hi, b.near); }
   expect(lo).toBeGreaterThanOrEqual(0.7 - 1e-9); expect(hi).toBeLessThanOrEqual(1.3 + 1e-9); expect(hi - lo).toBeGreaterThan(0.1);
 });
+it('small circles: less waiting, still fair, still about skill', () => {
+  const S = sizeRadius('small'); expect(refillRate(0.1, S)).toBeGreaterThan(refillRate(0.1) * 1.9); expect(refillRate(1, S)).toBeLessThan(8);
+  expect(refillRate(0.2, sizeRadius('medium'))).toBe(refillRate(0.2)); expect(refillRate(0.2, sizeRadius('large'))).toBe(refillRate(0.2));
+  const game = (seed: number, lv: number[], hb: Habit[]) => { const r = mulberry32(seed), g = createGame({ players: 4, orient: 'tall', roundTicks: 900, size: 'small' }), bs = lv.map((l, k) => createBot(k, l, r, g.w, g.h, hb[k]!, 0)); bs.forEach((b) => people(b, 1)); while (!g.over) step(g, bs.map((b) => botStep(b, g, DT))); const c = [...g.counts].slice(0, 4); return c.indexOf(Math.max(...c)); };
+  const plans: Habit[] = ['settler', 'hunter', 'closer', 'even'], wins: Record<string, number> = {}; let good = 0, random = 0;
+  for (let i = 0; i < 80; i++) { const hb = plans.map((_, k) => plans[(k + i) % 4]!), w = hb[game(300 + i, [1, 1, 1, 1], hb)]!; wins[w] = (wins[w] ?? 0) + 1; if (game(900 + i, [1.2, 0.25, 0.25, 0.25], ['hunter', 'settler', 'hunter', 'closer']) === 0) good++; if (game(900 + i, [-0.5, 0.25, 0.25, 0.25], ['settler', 'settler', 'hunter', 'closer']) === 0) random++; }
+  for (const p of plans) { expect((wins[p] ?? 0) / 80).toBeGreaterThan(0.06); expect((wins[p] ?? 0) / 80).toBeLessThan(0.55); } expect(good).toBeGreaterThan(random * 2.5);
+}, 60000);

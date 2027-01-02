@@ -343,9 +343,9 @@ export class Room {
           s.bot.use = use; const b = botStep(s.bot, g, DT);
           if (b.hold && !s.held) { inp = { x: clampI(b.x, 0, g.w), y: clampI(b.y, 0, g.h), hold: true }; this.record(t, p, inp.x, inp.y, 0); }
           s.held = b.hold;
-        } else if (s.held) { s.held = false; s.stack = refill(s.stack, g.counts[p] / g.cells); }
+        } else if (s.held) { s.held = false; s.stack = refill(s.stack, g.counts[p] / g.cells, g.maxR); }
         else {
-          s.stack = refill(s.stack, g.counts[p] / g.cells); s.use = nextUse(s.use, s.stack >= STACK);
+          s.stack = refill(s.stack, g.counts[p] / g.cells, g.maxR); s.use = nextUse(s.use, s.stack >= STACK);
           const q = s.queue.shift();
           if (q && s.stack >= 1 - LEND) { s.stack -= 1; inp = { x: q.x, y: q.y, hold: true }; s.held = true; s.tapTicks.push(t); this.record(t, p, q.x, q.y, q.n); }
         }

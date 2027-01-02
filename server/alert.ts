@@ -1,8 +1,8 @@
-/** Emails John when somebody starts playing (1/1/2027). First person: right away. After that at most one email per half hour, with everybody
- *  new since the last one. John's own names never count. Off unless NOTIFY_URL and NOTIFY_TOKEN are known. */
+/** Emails John when somebody starts playing (1/1/2027). One email per new person, right away, no waiting
+ *  (John: "notified whenever someone new comes"); the same name not again for two hours. John's own names never count. Off unless NOTIFY_URL and NOTIFY_TOKEN are known. */
 import fs from 'node:fs';
 export type Send = (subject: string, body: string) => Promise<unknown>;
-export const GAP = 30 * 60_000, AGAIN = 2 * 60 * 60_000;
+export const AGAIN = 2 * 60 * 60_000;
 
 export function hubSend(file = process.env.GAME_ALERT_ENV ?? '/etc/shop-visit-alert.env'): Send | null {
   const env: Record<string, string | undefined> = { NOTIFY_URL: process.env.NOTIFY_URL, NOTIFY_TOKEN: process.env.NOTIFY_TOKEN };
@@ -12,18 +12,12 @@ export function hubSend(file = process.env.GAME_ALERT_ENV ?? '/etc/shop-visit-al
 }
 
 export function playAlert(game: string, link: string, send: Send | null, owners: Set<string>, now: () => number = Date.now) {
-  const told = new Map<string, number>(); let waiting: string[] = [], last = -Infinity, timer: ReturnType<typeof setTimeout> | null = null;
-  const flush = () => {
-    timer = null; if (!send || !waiting.length) return;
-    const names = waiting; waiting = []; last = now();
-    const who = names.length > 2 ? `${names.length} people` : names.join(' and ');
-    void send(`${who} started playing ${game}`, `${names.join(', ')}\n\nJoin in: ${link}`).catch((e: Error) => console.error('play alert failed:', e.message));
-  };
+  const told = new Map<string, number>();
   return (name: string) => {
     const k = name.toLowerCase(), t = now();
     if (!send || owners.has(k) || t - (told.get(k) ?? -Infinity) < AGAIN) return;
     if (told.size > 2000) told.clear();
-    told.set(k, t); waiting.push(name);
-    if (t - last >= GAP) flush(); else if (!timer) { timer = setTimeout(flush, last + GAP - t); timer.unref?.(); }
+    told.set(k, t);
+    void send(`${name} started playing ${game}`, `${name}\n\nJoin in: ${link}`).catch((e: Error) => console.error('play alert failed:', e.message));
   };
 }

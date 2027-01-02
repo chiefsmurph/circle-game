@@ -357,7 +357,7 @@ export class Online {
       this.sim.advance(Math.max(0, target), (evs) => { for (const e of evs) if (e.type === 'place' && !this.env.muted()) this.env.audio.place(0.3 + 0.7 * Math.random()); });
       const q = inp.mouse.queue!, canTap = this.canTap();
       if (canTap) inp.repeat(dt);
-      this.stack = refill(this.stack, (this.sim.game.counts[this.room!.you] ?? 0) / this.sim.game.cells, dt); this.emptyT = Math.max(0, this.emptyT - dt);
+      this.stack = refill(this.stack, (this.sim.game.counts[this.room!.you] ?? 0) / this.sim.game.cells, this.sim.game.maxR, dt); this.emptyT = Math.max(0, this.emptyT - dt);
       while (q.length) {
         const t = q.shift()!;
         if (!canTap) continue;
