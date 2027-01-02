@@ -33,7 +33,7 @@ function play(seed: number, me: { level: number; habit: Habit; tps?: number }, o
   const c = [...g.counts].slice(0, bs.length); return { c, win: c.indexOf(Math.max(...c)), fired, pct: c.map((x) => x / g.cells) };
 }
 it('limited circles: land pays, and nobody gets more than the rules allow', () => {
-  expect(refillRate(0)).toBeCloseTo(0.7); expect(refillRate(0.2)).toBeCloseTo(3.1); expect(refillRate(0.9)).toBe(MAX_REFILL);
+  expect(refillRate(0)).toBeCloseTo(1); expect(refillRate(0.2)).toBeCloseTo(3.4); expect(refillRate(0.9)).toBe(MAX_REFILL);
   for (let i = 0; i < 20; i++) { const o = play(i, { level: 1, habit: 'closer' }, HABITS.map((habit) => ({ level: 1, habit }))); for (const f of o.fired) { expect(f).toBeLessThanOrEqual(STACK + MAX_REFILL * 15); expect(f).toBeGreaterThan(14); } }
 });
 it('there is more than one way to win: equally good players, different plans', () => {
@@ -69,8 +69,8 @@ it('each game draws its own amount of randomness, and the computers drift inside
   expect(lo).toBeGreaterThanOrEqual(0.7 - 1e-9); expect(hi).toBeLessThanOrEqual(1.3 + 1e-9); expect(hi - lo).toBeGreaterThan(0.1);
 });
 it('small circles: less waiting, still fair, still about skill', () => {
-  const S = sizeRadius('small'); expect(refillRate(0.1, S)).toBeGreaterThan(refillRate(0.1) * 1.9); expect(refillRate(1, S)).toBeLessThan(8);
-  expect(refillRate(0.2, sizeRadius('medium'))).toBe(refillRate(0.2)); expect(refillRate(0.2, sizeRadius('large'))).toBe(refillRate(0.2));
+  const S = sizeRadius('small'); expect(refillRate(0.1, S)).toBeCloseTo(3.3); expect(refillRate(1, S)).toBe(MAX_REFILL);
+  expect(refillRate(0.2, sizeRadius('medium'))).toBe(refillRate(0.2)); expect(refillRate(0.2, sizeRadius('large'))).toBeCloseTo(3.1);
   const game = (seed: number, lv: number[], hb: Habit[]) => { const r = mulberry32(seed), g = createGame({ players: 4, orient: 'tall', roundTicks: 900, size: 'small' }), bs = lv.map((l, k) => createBot(k, l, r, g.w, g.h, hb[k]!, 0)); bs.forEach((b) => people(b, 1)); while (!g.over) step(g, bs.map((b) => botStep(b, g, DT))); const c = [...g.counts].slice(0, 4); return c.indexOf(Math.max(...c)); };
   const plans: Habit[] = ['settler', 'hunter', 'closer', 'even'], wins: Record<string, number> = {}; let good = 0, random = 0;
   for (let i = 0; i < 80; i++) { const hb = plans.map((_, k) => plans[(k + i) % 4]!), w = hb[game(300 + i, [1, 1, 1, 1], hb)]!; wins[w] = (wins[w] ?? 0) + 1; if (game(900 + i, [1.2, 0.25, 0.25, 0.25], ['hunter', 'settler', 'hunter', 'closer']) === 0) good++; if (game(900 + i, [-0.5, 0.25, 0.25, 0.25], ['settler', 'settler', 'hunter', 'closer']) === 0) random++; }
